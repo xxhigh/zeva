@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "zeva - 제타 캐릭터 목소리",
+  "version": "0.2.0",
+  "description": "제타(zeta-ai.io) 캐릭터의 대사를 고른 목소리로 읽어 줍니다.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://api.fish.audio/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "zeva" },
+  "content_scripts": [
+    {
+      "matches": ["https://frame.pingpong.ai/*"],
+      "all_frames": true,
+      "js": ["parse.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { width: 300px; margin: 0; padding: 12px; font: 13px/1.5 system-ui, sans-serif; }
+    h1 { font-size: 15px; margin: 0 0 8px; }
+    label { display: block; margin: 8px 0 2px; }
+    .row { display: flex; gap: 6px; align-items: center; }
+    input[type=password], input[type=text], select { flex: 1; width: 100%; box-sizing: border-box; }
+    .note { color: #666; font-size: 11px; margin-top: 10px; }
+    #error { color: #c0392b; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>zeva · 캐릭터 목소리</h1>
+
+  <label class="row"><input type="checkbox" id="autoRead"> 새 답변 자동으로 읽기</label>
+
+  <label>음성 엔진</label>
+  <div class="row">
+    <label class="row"><input type="radio" name="engine" value="builtin"> 내장</label>
+    <label class="row"><input type="radio" name="engine" value="fish"> Fish Audio</label>
+  </div>
+
+  <div id="fishSettings">
+    <label for="fishKey">Fish Audio API 키</label>
+    <input type="password" id="fishKey" autocomplete="off">
+
+    <label for="fishModel">모델</label>
+    <select id="fishModel">
+      <option value="s3-pro-free">s3-pro-free (무료)</option>
+      <option value="s3-pro">s3-pro (유료)</option>
+      <option value="drama-3">drama-3 (유료)</option>
+    </select>
+
+    <label class="row"><input type="checkbox" id="sendCue"> 설명문을 연기 지시로 보내기</label>
+  </div>
+
+  <label for="voice" id="voiceLabel">캐릭터의 목소리</label>
+  <div class="row">
+    <select id="voice"></select>
+    <input type="text" id="voiceId" placeholder="목소리 ID (비우면 기본)" autocomplete="off">
+    <button type="button" id="preview">미리 듣기</button>
+  </div>
+
+  <div id="fishVoices">
+    <label for="narratorVoice">내레이터 목소리 ID (선택)</label>
+    <input type="text" id="narratorVoice" placeholder="비우면 기본" autocomplete="off">
+    <a href="https://fish.audio/voice-library/" target="_blank">Fish Audio 목소리 찾기 ↗</a>
+  </div>
+
+  <label for="rate">속도 <span id="rateValue"></span></label>
+  <input type="range" id="rate" min="0.5" max="2" step="0.1">
+
+  <label class="row"><input type="checkbox" id="readNarration"> 설명문도 읽기</label>
+  <label class="row"><input type="checkbox" id="cardMode"> 카드 모드 (눌러서 넘기기)</label>
+
+  <p class="note">Fish Audio 모드에서는 대사와, 연기 지시로 보내는 그 앞의 설명문이 Fish Audio로 전송돼요. "설명문도 읽기"를 켜면 설명문 전체도 전송돼요. Fish Audio 약관상 보낸 내용은 모델 개선에 쓰일 수 있고, 성적으로 노골적인 내용은 금지돼 있어요. API 키는 이 브라우저에만 저장돼요. Fish Audio 음성은 AI가 생성한 목소리예요. 내장 음성 중 일부(예: "Google 한국의")는 텍스트를 Google 서버로 보내 읽어요.</p>
+  <p id="error"></p>
+
+  <script src="parse.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
