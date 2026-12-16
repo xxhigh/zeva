@@ -294,7 +294,7 @@ async function next() {
 }
 
 const AUDIO_BLOCKED = '채팅 화면을 한 번 클릭해야 Fish Audio 음성을 재생할 수 있어요';
-const NO_VOICE = '목소리가 없어요. 설정의 내 목소리 목록에 목소리를 추가해 주세요';
+const NO_VOICE = '목소리가 없어요. zeva 패널 대시보드의 내 목소리 목록에 목소리를 추가해 주세요';
 const NO_NAME = '누구의 대사인지 알 수 없어 목소리를 정하지 않았어요';
 
 async function play(item, g) {
