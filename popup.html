@@ -31,7 +31,8 @@
       position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 16px;
       background: var(--page); border-bottom: 1px solid var(--line); box-shadow: 0 1px 8px rgba(0, 0, 0, .25);
     }
-    .brand { margin: 0 auto 0 0; font-size: 13px; font-weight: 500; color: var(--text-2); }
+    .brand { margin: 0 auto 0 0; font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+    .brand b { font-weight: 700; color: var(--accent); }
     [role=tablist] { display: flex; gap: 2px; padding: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
     [role=tab] {
       display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 8px;
@@ -54,6 +55,8 @@
     .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
     .hint { margin: 0; color: var(--text-2); font-size: 12px; }
     .hint:empty { display: none; }
+    ol.hint { padding-left: 30px; }
+    ol.hint li + li { margin-top: 4px; }
     details.more summary, details.idbox summary { padding: 5px 4px 5px 0; color: var(--text-2); font-size: 12px; cursor: pointer; width: fit-content; border-radius: 4px; }
     details.more summary:hover { color: var(--text); }
     details.more p { margin: 6px 0 0; color: var(--text-2); font-size: 12px; }
@@ -105,7 +108,8 @@
     .setting > span { min-width: 0; }
     div.setting { cursor: default; }
     .field { display: grid; gap: 6px; padding: 10px 0; }
-    .field > label { color: var(--text-2); font-size: 12px; }
+    .field label { color: var(--text-2); font-size: 12px; }
+    .field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .card.settings { padding: 4px 12px; }
 
     /* segmented control: real radios underneath */
@@ -133,6 +137,8 @@
     .pool .item:first-child { border-top: 0; }
     .pool .hint { padding: 8px 0; }
     .sub { margin: 0; font-size: 12px; font-weight: 500; color: var(--text); }
+    button.icon.loading svg { animation: pulse 1.6s ease-in-out infinite; } /* ··· while a Fish preview loads (press = cancel) */
+    @keyframes pulse { 50% { opacity: .35; } }
     button.primary { background: var(--accent); border-color: var(--accent); color: #111113; }
     button.primary:hover { background: #a3a3f8; border-color: #a3a3f8; }
 
@@ -158,12 +164,12 @@
     #error:empty + #dismiss, #error.busy + #dismiss { display: none; }
     #error.busy { background: var(--inset); color: var(--text-2); }
 
-    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   </style>
 </head>
 <body>
   <header class="top">
-    <h1 class="brand">zeva</h1>
+    <h1 class="brand"><b>Ze</b>ta <b>V</b>oice <b>A</b>ssistant</h1>
     <div role="tablist" aria-label="화면">
       <button type="button" role="tab" id="tabDash" aria-controls="viewDash" data-tab="dash" aria-selected="true">
         <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"/></svg>대시보드
@@ -257,8 +263,14 @@
         <div class="sec-head"><h2>Fish Audio</h2></div>
         <div class="card settings">
           <div class="field">
-            <label for="fishKey">Fish Audio API 키</label>
-            <input type="password" id="fishKey" autocomplete="off">
+            <div class="field-head">
+              <label for="fishKey">Fish Audio API 키</label>
+              <a href="https://fish.audio/app/developers/get-started/" target="_blank">API 키 발급받기 ↗</a>
+            </div>
+            <div class="row">
+              <input type="password" id="fishKey" class="grow" autocomplete="off">
+              <button type="button" id="showKey" aria-pressed="false" aria-label="API 키 보기">보기</button>
+            </div>
           </div>
           <div class="field">
             <label for="fishModel">모델</label>
@@ -274,7 +286,14 @@
 
       <section>
         <div class="sec-head"><h2>보내는 내용과 약관</h2></div>
-        <p class="hint card">Fish Audio 모드에서는 대사만 Fish Audio로 전송돼요(연기 지시를 켜면 [whispering] 같은 짧은 영어 지시가 붙어요). 설명문은 읽지도 보내지도 않아요. Fish Audio 약관상 보낸 내용은 모델 개선에 쓰일 수 있고, 성적으로 노골적인 내용은 금지돼 있어요. API 키는 이 브라우저에만 저장돼요. Fish Audio 음성은 AI가 생성한 목소리예요. 내장 음성 중 일부(예: "Google 한국의")는 텍스트를 Google 서버로 보내 읽어요.</p>
+        <ol class="hint card">
+          <li>Fish Audio 모드에서는 대사만 Fish Audio로 전송돼요(연기 지시를 켜면 [whispering] 같은 짧은 영어 지시가 붙어요).</li>
+          <li>설명문은 읽지도 보내지도 않아요.</li>
+          <li>Fish Audio 약관상 보낸 내용은 모델 개선에 쓰일 수 있고, 성적으로 노골적인 내용은 금지돼 있어요.</li>
+          <li>API 키는 이 브라우저에만 저장돼요.</li>
+          <li>Fish Audio 음성은 AI가 생성한 목소리예요.</li>
+          <li>내장 음성 중 일부(예: "Google 한국의")는 텍스트를 Google 서버로 보내 읽어요.</li>
+        </ol>
       </section>
     </div>
   </main>

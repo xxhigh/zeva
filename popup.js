@@ -21,7 +21,7 @@ const idError = (id) => (id && !isVoiceId(id) ? '목소리 ID 형식이 아니�
 // Everything from storage or the API goes in as text/properties, never as HTML.
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const button = (textContent, ariaLabel, onclick) => el('button', { type: 'button', textContent, ariaLabel, onclick });
-const ICONS = { play: 'M5 3.5v9l7.5-4.5z', x: 'M4.5 4.5l7 7M11.5 4.5l-7 7', move: 'M3 5.5h9.5L10 3M13 10.5H3.5L6 13' };
+const ICONS = { play: 'M5 3.5v9l7.5-4.5z', stop: 'M4.5 4.5h7v7h-7z', loading: 'M2.6 8a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0M6.6 8a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0M10.6 8a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0', x: 'M4.5 4.5l7 7M11.5 4.5l-7 7', move: 'M3 5.5h9.5L10 3M13 10.5H3.5L6 13' };
 function iconButton(name, ariaLabel, onclick) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -42,28 +42,78 @@ function setStatus(text, busy = false) {
 }
 $('dismiss').onclick = () => setStatus(''); // hides what is shown; the next error shows again
 
-// ---- previews ----
-let audio = null;
-function playUrl(src) {
-  audio?.pause();
-  audio = new Audio(src);
-  audio.play().catch(() => setStatus('받은 음성을 재생하지 못했어요'));
+// ---- previews: one at a time; every ▶ toggles to ■ (stop) ----
+// The playing preview is keyed by what it previews ('cast:<engine>:<name>', 'pool:<id>', 'result:<id>'), not by the button node:
+// lists are re-rendered on storage changes while it plays, and the new button for the same key shows ■ and stops it.
+let playing = null; // { key, stop, loading? }
+const finish = (me) => { if (playing === me) { playing = null; syncPlayButtons(); } }; // ended/failed on its own
+function stopPreview() {
+  const p = playing;
+  playing = null;
+  p?.stop();
+  syncPlayButtons();
+}
+function togglePreview(key, start) {
+  const same = playing?.key === key;
+  stopPreview();
+  if (!same) start(key);
+  syncPlayButtons();
+}
+// A preview button's look follows `playing`: icon and label swap in place, so focus stays on it. The label change alone
+// tells screen readers the state ("… 미리 듣기" / "… 미리 듣기 정지"), so no aria-pressed on top.
+function showPlayState(b) {
+  const state = playing?.key !== b.dataset.preview ? 'play' : playing.loading ? 'loading' : 'stop'; // loading: ··· (cancels)
+  b.ariaLabel = b.title = b.dataset.label + { play: '', stop: ' 정지', loading: ' 불러오는 중, 누르면 취소' }[state];
+  b.querySelector('path').setAttribute('d', ICONS[state]);
+  b.classList.toggle('loading', state === 'loading');
+}
+function syncPlayButtons() {
+  const bs = [...document.querySelectorAll('button[data-preview]')];
+  // its row is gone (voice removed or moved to the other list, new search, character gone): stop, never an orphan sound.
+  // A hidden tab's buttons still exist, so switching to 설정 keeps it playing.
+  if (playing && !bs.some((b) => b.dataset.preview === playing.key)) return stopPreview();
+  bs.forEach(showPlayState);
+}
+function asPreview(b, key) {
+  b.dataset.preview = key;
+  b.dataset.label = b.ariaLabel;
+  showPlayState(b);
+  return b;
+}
+const previewButton = (key, label, start) => asPreview(iconButton('play', label, () => togglePreview(key, start)), key);
+
+function playUrl(src, key) {
+  const a = new Audio(src);
+  const me = (playing = { key, stop: () => a.pause() });
+  // error fires before play() rejects; a user stop (pause -> AbortError) is no longer `playing` and stays silent
+  const fail = () => { if (playing === me) { setStatus('받은 음성을 재생하지 못했어요'); finish(me); } };
+  a.onended = () => finish(me);
+  a.onerror = fail;
+  a.play().catch(fail);
 }
 
-async function previewFish(voice, name) {
+// Stop while loading drops the answer (still billed by Fish: the request can't be called back); one request per ▶ press.
+async function previewFish(voice, name, key) {
+  const me = (playing = { key, loading: true, stop: () => showError() }); // drop 불러오는 중, keep a real last error
   setStatus('불러오는 중...', true);
   const text = `안녕? ${name ? `나는 ${name}. ` : ''}이 목소리로 대사를 읽어 줄게.`;
   const r = await chrome.runtime.sendMessage({ type: 'tts', text, direction: '환하게 웃으며 인사하듯', voice })
     .catch(() => null);
+  if (playing !== me) return;
   setStatus(r?.audio ? '' : r?.error || '미리 듣기에 실패했어요 (확장을 다시 열어 주세요)');
-  if (r?.audio) playUrl(`data:audio/mpeg;base64,${r.audio}`);
+  if (!r?.audio) return finish(me);
+  playUrl(`data:audio/mpeg;base64,${r.audio}`, key);
+  syncPlayButtons();
 }
 
-function previewBuiltin(voiceName, name) {
-  speechSynthesis.cancel();
+function previewBuiltin(voiceName, name, key) { // a preview of ours still speaking was cancelled by stopPreview()
   const u = new SpeechSynthesisUtterance(`안녕? 나는 ${name}. 이 목소리로 대사를 읽어 줄게.`);
   u.lang = 'ko-KR';
   u.voice = speechSynthesis.getVoices().find((v) => v.name === voiceName) || null;
+  // Chrome sometimes never fires onend: a generous limit (as in content.js) so the button can't stay ■ for good.
+  const limit = setTimeout(() => { if (playing === me) speechSynthesis.cancel(); finish(me); }, 5000 + u.text.length * 250);
+  const me = (playing = { key, stop: () => { clearTimeout(limit); speechSynthesis.cancel(); } });
+  u.onend = u.onerror = () => { clearTimeout(limit); finish(me); };
   speechSynthesis.speak(u);
 }
 
@@ -98,6 +148,8 @@ function builtinControl(name, value, onSave) {
 const showEngine = () => {
   $('fishSettings').hidden = $('fishVoices').hidden = $('autoHint').hidden = s.engine !== 'fish';
   $('fishOnly').hidden = s.engine === 'fish';
+  // Their stop buttons are hidden with the Fish parts, so the sound must not outlive them.
+  if (s.engine !== 'fish' && /^(pool|result):/.test(playing?.key)) stopPreview();
 };
 function renderVoices() {
   const fish = s.engine === 'fish';
@@ -113,10 +165,11 @@ function renderVoices() {
     if (img) img.onerror = () => img.replaceWith(initial()); // not the browser's broken-image icon
     const head = el('div', { className: 'row' }, img || initial(),
       el('span', { className: 'grow clamp name', textContent: name, title: name }),
-      iconButton('play', `${name} 미리 듣기`, () => (fish ? previewFish(fishVoice(voice(), name), name) : previewBuiltin(voice(), name))));
+      previewButton(`cast:${engine}:${name}`, `${name} 미리 듣기`, (key) => (fish ? previewFish(fishVoice(voice(), name), name, key) : previewBuiltin(voice(), name, key))));
     const controls = fish ? fishControl(name, voice(), setVoice) : [builtinControl(name, voice(), setVoice)];
     return el('div', { className: 'card cast', role: 'group', ariaLabel: name }, head, ...controls);
   }));
+  syncPlayButtons();
 }
 
 // ---- 내 목소리 목록 ----
@@ -130,7 +183,8 @@ function byGenderGroup(pool) {
 // only sets its gender, in place. poolSeeded: an edited list (even emptied on purpose) is never refilled with the defaults.
 const setGender = (v, gender) => update('voicePool', (p) => p.map((x) => (x.id === v.id ? { ...x, gender } : x)), { poolSeeded: true });
 const removeVoice = (v) => update('voicePool', (p) => p.filter((x) => x.id !== v.id), { poolSeeded: true });
-const previewPool = (v) => (isHttps(v.sample) ? playUrl(v.sample) : previewFish(v.id, '')); // sample: free
+const previewPool = (v) => (key) => (isHttps(v.sample) ? playUrl(v.sample, key) : previewFish(v.id, '', key)); // sample: free
+const poolPreview = (v) => asPreview(poolButton('play', `${v.title} 미리 듣기`, () => togglePreview(`pool:${v.id}`, previewPool(v))), `pool:${v.id}`);
 // A mouse click right after a re-render would hit the row that slid under the pointer (double-click on ⇄ or ✕): ignored.
 // Keyboard activation (detail 0) always counts.
 let poolRenderedAt = 0;
@@ -158,7 +212,7 @@ function renderPool() {
   }
   $('pool').replaceChildren(...lists[tab].map((v) => el('div', { className: 'item row' },
     el('span', { className: 'grow clamp', textContent: v.title, title: v.title }),
-    poolButton('play', `${v.title} 미리 듣기`, () => previewPool(v)),
+    poolPreview(v),
     poolButton('move', `${v.title} ${GENDERS[other]} 목록으로 옮기기`, () => setGender(v, other)),
     poolButton('x', `${v.title} 목록에서 빼기`, () => removeVoice(v)))));
   if (!lists[tab].length) $('pool').append(el('p', { className: 'hint', textContent: `${GENDERS[tab]} 목록이 비어 있어요. 아래 목소리 찾기에서 추가하세요.` }));
@@ -167,7 +221,7 @@ function renderPool() {
     el('span', { className: 'grow clamp', textContent: v.title, title: v.title }),
     poolButton('f', `${v.title} 여성 목록에 넣기`, () => setGender(v, 'f')),
     poolButton('m', `${v.title} 남성 목록에 넣기`, () => setGender(v, 'm')),
-    poolButton('play', `${v.title} 미리 듣기`, () => previewPool(v)),
+    poolPreview(v),
     poolButton('x', `${v.title} 목록에서 빼기`, () => removeVoice(v)))));
   $('poolCard').hidden = !s.voicePool.length;
   if (focus) {
@@ -178,6 +232,7 @@ function renderPool() {
     (same || next || ($('poolCard').hidden ? $('query') : document.querySelector('input[name=poolTab]:checked'))).focus();
   }
   syncAdded();
+  syncPlayButtons();
   if (s.voicePool.length) $('poolHint').textContent = '';
   else if (!$('poolHint').textContent) $('poolHint').textContent = '비어 있어요. 아래 목소리 찾기에서 추가하세요. 비어 있으면 Fish Audio 대신 내장 목소리로 읽어요.';
 }
@@ -191,11 +246,15 @@ function maybeSeed() {
 }
 
 // ---- 목소리 찾기 ----
+let searchSeq = 0;
 $('search').onclick = async () => {
   $('results').replaceChildren();
+  syncPlayButtons(); // a result preview stops with its results
   $('searchState').className = 'hint';
   $('searchState').textContent = '찾는 중…';
+  const n = ++searchSeq;
   const r = await chrome.runtime.sendMessage({ type: 'voices', query: $('query').value.trim() }).catch(() => null);
+  if (n !== searchSeq) return; // an older search answering late doesn't replace newer results
   if (!r?.items) {
     $('searchState').className = 'err';
     $('searchState').textContent = r?.error || '목소리를 불러오지 못했어요';
@@ -204,7 +263,7 @@ $('search').onclick = async () => {
   $('searchState').textContent = r.items.length ? '' : '결과가 없어요';
   $('results').replaceChildren(...r.items.map((v) => {
     const guess = genderWord(`${v.title} ${v.tags.join(' ')} ${v.description}`); // only highlights a button; the user picks
-    const play = iconButton('play', `${v.title} 미리 듣기`, () => (v.sample ? playUrl(v.sample) : previewFish(v.id, '')));
+    const play = previewButton(`result:${v.id}`, `${v.title} 미리 듣기`, (key) => (v.sample ? playUrl(v.sample, key) : previewFish(v.id, '', key)));
     const adds = ['f', 'm'].map((gender) => {
       const b = button(`${GENDERS[gender]}에 추가`, `${v.title} ${GENDERS[gender]}에 추가`, () => {
         const entry = { id: v.id, title: v.title, ...(isHttps(v.sample) && { sample: v.sample }), gender };
@@ -222,6 +281,7 @@ $('search').onclick = async () => {
     return card;
   }));
   syncAdded();
+  syncPlayButtons();
 };
 // Search results follow the list: a voice in it shows which list instead of the add buttons (moved: the chip changes;
 // removed: it can be added again).
@@ -260,6 +320,12 @@ function render() {
 $('autoRead').onchange = (e) => save({ autoRead: e.target.checked });
 for (const r of document.querySelectorAll('input[name=engine]')) r.onchange = (e) => { save({ engine: e.target.value, lastError: '' }); setStatus(''); renderVoices(); };
 $('fishKey').oninput = (e) => save({ fishKey: e.target.value.trim() }); // input, not change: closing the panel may fire no change
+$('showKey').onclick = (e) => {
+  const show = $('fishKey').type === 'password';
+  $('fishKey').type = show ? 'text' : 'password';
+  e.currentTarget.textContent = show ? '숨김' : '보기';
+  e.currentTarget.setAttribute('aria-pressed', show);
+};
 $('fishModel').onchange = (e) => save({ fishModel: e.target.value });
 $('sendCue').onchange = (e) => save({ sendCue: e.target.checked });
 $('cardMode').onchange = (e) => save({ cardMode: e.target.checked });
@@ -291,8 +357,7 @@ document.addEventListener('focusout', resync);
 window.addEventListener('blur', resync);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') return;
-  audio?.pause(); // a preview doesn't play on in a hidden panel
-  speechSynthesis.cancel();
+  stopPreview(); // a preview doesn't play on in a hidden panel (a built-in one is cancelled by its stop)
   if (redrawPending) { redrawPending = false; renderVoices(); }
 });
 
