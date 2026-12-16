@@ -121,7 +121,7 @@ const takenBy = (name) => cast.filter((c) => c.name !== name).map((c) => voiceOf
 
 const unannounced = new Set(); // characters given a voice by a look-ahead request, announced when their line comes up
 function fishVoiceFor(item, quiet = false) {
-  const pool = settings.voicePool || [];
+  const pool = cleanPool(settings.voicePool);
   updateCast(); // a character first seen in this pass (e.g. the prefetched next line) must count as taken for the next pick
   // name falls back to the last character on the page (enqueue); still '' means no speaker known: built-in voice, nothing saved
   const name = item.name;
@@ -141,8 +141,8 @@ function fishVoiceFor(item, quiet = false) {
 function regender(name, announce = () => showNotice(name)) {
   const gender = settings.profiles?.[name]?.gender;
   const v = settings.voices?.[name];
-  const pool = settings.voicePool || [];
-  const now = pool.find((x) => x.id === v?.fish)?.gender;
+  const pool = cleanPool(settings.voicePool);
+  const now = poolGender(pool.find((x) => x.id === v?.fish)); // '' for an unclassified (or invalid) voice: never replaced
   if (!gender || !v?.auto || !now || now === gender || !pool.some((x) => x.gender === gender)) return;
   setFishVoice(name, pickVoice(name, pool, takenBy(name), gender), true);
   announce();
@@ -187,7 +187,7 @@ function showNotice(name) {
   const text = document.createElement('span');
   const label = () => {
     const id = voiceOf(name, 'fish');
-    text.textContent = `${name} · ${(settings.voicePool || []).find((v) => v.id === id)?.title || id.slice(0, 8)}`;
+    text.textContent = `${name} · ${cleanPool(settings.voicePool).find((v) => v.id === id)?.title || id.slice(0, 8)}`;
   };
   const button = (caption, aria, onclick) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: caption });
@@ -200,7 +200,7 @@ function showNotice(name) {
   const arm = () => { clearTimeout(timer); timer = setTimeout(close, 8000); };
   note.append(text,
     button('다른 목소리', `${name}의 목소리 바꾸기`, () => {
-      const pool = settings.voicePool || [];
+      const pool = cleanPool(settings.voicePool);
       const id = voiceOf(name, 'fish');
       if (!pool.some((v) => v.id !== id)) return; // nothing else in the list: keep the voice rather than erase it
       setFishVoice(name, nextVoice(id, pool, takenBy(name), settings.profiles?.[name]?.gender));

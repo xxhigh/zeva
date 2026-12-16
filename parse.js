@@ -184,10 +184,22 @@ function nextVoice(id, pool, taken = [], gender) {
   return order.length ? order[(order.findIndex((v) => v.id === id) + 1) % order.length].id : '';
 }
 
+// The settings panel's two lists: {f, m} by stored gender, '' = no or an invalid gender (older data, manual edits),
+// shown as "분류가 필요해요" and picked like any voice. Stored order kept within each.
+// The stored voice pool as a list of usable voices: anything else (a non-list, null items, items without a valid voice ID,
+// e.g. from manual edits) is left out. Such items can't be spoken with, and moving/removing by id needs a real id.
+const cleanPool = (p) => (Array.isArray(p) ? p.filter((v) => v && typeof v === 'object' && isVoiceId(v.id)) : []);
+const poolGender = (v) => (v?.gender === 'f' || v?.gender === 'm' ? v.gender : '');
+function poolLists(pool) {
+  const lists = { f: [], m: [], '': [] };
+  for (const v of pool) lists[poolGender(v)].push(v);
+  return lists;
+}
+
 // A gender word -> 'f' | 'm' | undefined. English words are matched whole: "female" contains "male", "woman" "man".
 function genderWord(s) {
-  const f = /여성|여자|소녀|\b(female|woman|women|girl|lady)\b/i.test(s);
-  const m = /남성|남자|소년|\b(male|man|men|boy|guy)\b/i.test(s);
+  const f = /여성(?!향)|여자|소녀|\b(female|woman|women|girl|lady)\b/i.test(s);
+  const m = /남성(?!향)|남자|소년|\b(male|man|men|boy|guy)\b/i.test(s);
   return f === m ? undefined : f ? 'f' : 'm';
 }
 
@@ -313,4 +325,4 @@ function cardAhead(list, shown, n = 2) {
 // What to show below the cards: '▼' = click to continue, '…' = next card not written yet.
 const cardIndicator = (n, shown, finished) => (shown < n || finished ? '▼' : '…');
 
-if (typeof module !== 'undefined') module.exports = { htmlToRaw, parseSegments, takeNew, groupSegments, groupItems, cardStep, cardAhead, cardIndicator, fishText, cueTags, isVoiceId, statusLabel, speakable, pickVoice, nextVoice, genderWord, profileInfo, mergeProfile };
+if (typeof module !== 'undefined') module.exports = { htmlToRaw, parseSegments, takeNew, groupSegments, groupItems, cardStep, cardAhead, cardIndicator, fishText, cueTags, isVoiceId, statusLabel, speakable, pickVoice, nextVoice, cleanPool, poolLists, genderWord, profileInfo, mergeProfile };

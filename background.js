@@ -96,7 +96,7 @@ const DEFAULT_POOL = [
 ];
 async function seed() {
   const { voicePool, poolSeeded } = await chrome.storage.local.get({ voicePool: [], poolSeeded: false });
-  if (voicePool.length || poolSeeded) return { pool: voicePool };
+  if (cleanPool(voicePool).length || poolSeeded) return { pool: voicePool };
   await chrome.storage.local.set({ voicePool: DEFAULT_POOL, poolSeeded: true });
   return { pool: DEFAULT_POOL };
 }
