@@ -3,13 +3,25 @@
 <head>
   <meta charset="utf-8">
   <style>
-    body { width: 300px; margin: 0; padding: 12px; font: 13px/1.5 system-ui, sans-serif; }
+    /* side panel: fluid, resizable width; long unbroken text (IDs, URLs) wraps instead of scrolling sideways */
+    body { min-width: 0; margin: 0; padding: 12px; font: 13px/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
     h1 { font-size: 15px; margin: 0 0 8px; }
     label { display: block; margin: 8px 0 2px; }
     .row { display: flex; gap: 6px; align-items: center; }
-    input[type=password], input[type=text], select { flex: 1; width: 100%; box-sizing: border-box; }
+    input[type=password], input[type=text], select, #rate { flex: 1; width: 100%; min-width: 0; box-sizing: border-box; }
     .note { color: #666; font-size: 11px; margin-top: 10px; }
-    #error { color: #c0392b; font-size: 12px; }
+    #error, .err { color: #c0392b; font-size: 12px; }
+    h2 { font-size: 13px; margin: 12px 0 4px; }
+    .list { max-height: max(210px, 35vh); overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; }
+    .list:empty { display: none; }
+    .item { padding: 6px; border-bottom: 1px solid #eee; }
+    .item:last-child { border-bottom: 0; }
+    .group { padding: 2px 6px; font-size: 11px; color: #666; background: #f5f5f5; }
+    .item .row + .row { margin-top: 4px; }
+    .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: none; }
+    .meta { color: #666; font-size: 11px; }
+    button { flex: none; }
   </style>
 </head>
 <body>
@@ -37,17 +49,28 @@
     <label class="row"><input type="checkbox" id="sendCue"> 설명문을 연기 지시로 보내기</label>
   </div>
 
-  <label for="voice" id="voiceLabel">캐릭터의 목소리</label>
-  <div class="row">
-    <select id="voice"></select>
-    <input type="text" id="voiceId" placeholder="목소리 ID (비우면 기본)" autocomplete="off">
-    <button type="button" id="preview">미리 듣기</button>
-  </div>
+  <h2>캐릭터 목소리</h2>
+  <p class="note" id="castHint">제타 채팅을 열면 나온 캐릭터가 여기에 보여요.</p>
+  <div id="cast" class="list"></div>
+  <p class="note" id="autoHint">(자동 배정)은 다음에 읽을 때 내 목소리 목록에서 다시 정해요. 같은 규칙으로 고르니 대개 전과 같은 목소리가 돼요. 바꾸려면 목록에서 직접 고르세요.</p>
 
   <div id="fishVoices">
-    <label for="narratorVoice">내레이터 목소리 ID (선택)</label>
-    <input type="text" id="narratorVoice" placeholder="비우면 기본" autocomplete="off">
-    <a href="https://fish.audio/voice-library/" target="_blank">Fish Audio 목소리 찾기 ↗</a>
+    <h2>내레이터 목소리</h2>
+    <div id="narrator"></div>
+
+    <h2>내 목소리 목록</h2>
+    <p class="note">새 캐릭터는 이 목록에서 목소리를 자동으로 받아요. 목소리마다 성별을 정해 두면, 제타 프로필에서 성별을 알아낸 캐릭터에게 같은 성별의 목소리를 줘요. 자동으로 받은 목소리가 다른 성별로 정해져 있으면 바꿔 주고, 직접 고른 목소리와 미지정 목소리는 바꾸지 않아요.</p>
+    <div id="pool" class="list"></div>
+    <p class="note" id="poolHint"></p>
+
+    <h2>목소리 찾기</h2>
+    <div class="row">
+      <input type="text" id="query" placeholder="검색어 (Fish Audio로 보내요)" autocomplete="off">
+      <button type="button" id="search">찾기</button>
+    </div>
+    <div id="results" class="list"></div>
+    <p class="note" id="searchState"></p>
+    <a href="https://fish.audio/voice-library/" target="_blank">Fish Audio 목소리 라이브러리 ↗</a>
   </div>
 
   <label for="rate">속도 <span id="rateValue"></span></label>

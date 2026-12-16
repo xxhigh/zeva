@@ -1,9 +1,9 @@
 // Runs inside the chat iframe (frame.pingpong.ai). parse.js is loaded first and provides
 // htmlToRaw / parseSegments / takeNew as globals.
 
-const KEYS = ['autoRead', 'engine', 'voices', 'narratorVoice', 'rate', 'readNarration', 'cardMode', 'lastError', 'currentCharacter'];
-const DEFAULTS = { autoRead: true, engine: 'builtin', voices: {}, narratorVoice: '', rate: 1, readNarration: false, cardMode: false, lastError: '', currentCharacter: '' };
-// The API key is never read or kept here (only background.js/popup use it). storage.onChanged still
+const KEYS = ['autoRead', 'engine', 'voices', 'voicePool', 'profiles', 'narratorVoice', 'rate', 'readNarration', 'cardMode', 'lastError', 'currentCharacter'];
+const DEFAULTS = { autoRead: true, engine: 'builtin', voices: {}, voicePool: [], profiles: {}, narratorVoice: '', rate: 1, readNarration: false, cardMode: false, lastError: '', currentCharacter: '' };
+// The API key is never read or kept here (only background.js and the settings panel use it). storage.onChanged still
 // delivers key changes to this isolated world; they are ignored and never reach the page DOM.
 let settings = { ...DEFAULTS };
 speechSynthesis.getVoices(); // triggers async voice loading so voices exist by the first utterance
@@ -58,7 +58,8 @@ let utterance = null;
 let playingBtn = null;
 
 function voiceOf(name, engine) {
-  return settings.voices?.[name]?.[engine] || '';
+  const v = settings.voices?.[name]?.[engine] || '';
+  return engine === 'fish' && !isVoiceId(v) ? '' : v; // a malformed ID (older versions) counts as none, so one is assigned
 }
 
 function enqueue(items, name) {
@@ -74,20 +75,127 @@ function enqueue(items, name) {
 // Fish audio is requested lazily (the line playing + one ahead, for no gap), so a stop wastes at most 2 paid requests.
 // Not while audio is blocked (no user gesture in this frame yet): those lines go to the built-in voice unbilled,
 // and requests resume on their own once a click/key has resumed the context (onUserGesture).
+// No voice (empty 내 목소리 목록) means no request either: Fish would pick a random voice.
 function prefetch(item) {
-  if (item && settings.engine === 'fish' && audioCtx?.state === 'running') item.audio ||= fetchAudio(item).then((r) => { item.ready = true; return r; });
+  if (!item || item.audio || settings.engine !== 'fish' || audioCtx?.state !== 'running') return;
+  const voice = fishVoiceFor(item);
+  if (voice) item.audio = fetchAudio(item, voice).then((r) => { item.ready = true; return r; });
+}
+
+// ---- fixed Fish voices: a character (or the narrator) without one gets a pool voice once, saved for good ----
+let cast = []; // characters seen in this chat [{name, avatar}], published for the settings panel
+
+function saveSettings(patch) {
+  Object.assign(settings, patch);
+  try { chrome.storage.local.set(patch); } catch {} // orphaned script: keep the choice for this page at least
+}
+
+// Voices of everyone else in this chat: the narrator (unless name is '', the narrator itself) and the other cast members.
+const takenBy = (name) =>
+  [name ? settings.narratorVoice : '', ...cast.filter((c) => c.name !== name).map((c) => voiceOf(c.name, 'fish'))].filter(isVoiceId);
+
+function fishVoiceFor(item) {
+  const pool = settings.voicePool || [];
+  updateCast(); // a character first seen in this pass (e.g. the prefetched next line) must count as taken for the next pick
+  if (item.role === 'narrator') {
+    if (!isVoiceId(settings.narratorVoice) && pool.length) saveSettings({ narratorVoice: pickVoice('내레이터', pool, takenBy('')) });
+    return isVoiceId(settings.narratorVoice) ? settings.narratorVoice : '';
+  }
+  // name falls back to the last character on the page (enqueue); still '' means no speaker known: built-in voice, nothing saved
+  const name = item.name;
+  if (!pool.length || !name) return voiceOf(name, 'fish');
+  regender(name);
+  if (!voiceOf(name, 'fish')) {
+    setFishVoice(name, pickVoice(name, pool, takenBy(name), settings.profiles?.[name]?.gender), true);
+    showNotice(name);
+  }
+  return voiceOf(name, 'fish');
+}
+
+// A character whose gender became known after it was auto-assigned a pool voice marked with the other gender gets a
+// matching voice instead, if the pool has one. Voices the user chose (auto falsy, also everything saved before 0.3) stay.
+function regender(name) {
+  const gender = settings.profiles?.[name]?.gender;
+  const v = settings.voices?.[name];
+  const pool = settings.voicePool || [];
+  const now = pool.find((x) => x.id === v?.fish)?.gender;
+  if (!gender || !v?.auto || !now || now === gender || !pool.some((x) => x.gender === gender)) return;
+  setFishVoice(name, pickVoice(name, pool, takenBy(name), gender), true);
+  showNotice(name);
+}
+
+// Only this name is written, over a fresh read and one write at a time: the settings panel or another tab may have saved
+// other names meanwhile, and writing the whole object from memory would erase them.
+// shortcut: across contexts (frames, tabs, settings panel, plot.js) the get->set gap (a few ms) is still open, so two writes to
+// the same key in that moment can drop one; move to one storage key per name if that is ever seen.
+let entryWrites = Promise.resolve();
+function setEntry(key, name, patch, merge = (old, p) => ({ ...old, ...p })) {
+  settings[key] = { ...settings[key], [name]: merge(settings[key]?.[name], patch) };
+  entryWrites = entryWrites.then(async () => {
+    const { [key]: all = {} } = await chrome.storage.local.get(key);
+    await chrome.storage.local.set({ [key]: { ...all, [name]: merge(all[name], patch) } });
+  }).catch(() => {}); // orphaned script: keep the choice for this page at least
+}
+// auto: picked by zeva rather than the user, so it may be replaced once the character's gender is known.
+const setFishVoice = (name, id, auto = false) => setEntry('voices', name, { fish: id, auto });
+
+// Character info from zeta's avatar popup (#portal-container gets it when a chat avatar is clicked). Only text already
+// on screen is read. shortcut: keyed by name like voices, so same-named characters of different plots share it; key by
+// the profile-image path if that matters.
+let portalSeen = '';
+function readPortal() {
+  const box = document.getElementById('portal-container');
+  const name = box?.querySelector('[aria-label="Character images"]') && box.querySelector('button[aria-label="Close"] + h3')?.textContent.trim();
+  if (!name || portalSeen === box.textContent) return;
+  portalSeen = box.textContent;
+  // innerText keeps <br> line breaks but skips hidden text; textContent the reverse. Parsing both covers either.
+  const info = profileInfo([...box.querySelectorAll('p')].map((p) => `${p.innerText}\n${p.textContent}`).join('\n'));
+  if (info.gender === undefined && !info.age) return; // null = a gender label now unreadable: clears a stale one
+  setEntry('profiles', name, info, mergeProfile);
+  if (settings.engine === 'fish') regender(name);
+}
+
+// Notices stack above the pill (at most 3, the oldest goes), one per newly voiced character, each gone after 8 s or when closed.
+function showNotice(name) {
+  const box = statusBox();
+  const note = Object.assign(document.createElement('div'), { className: 'zeva-note' });
+  const text = document.createElement('span');
+  const label = () => {
+    const id = voiceOf(name, 'fish');
+    text.textContent = `${name} · ${(settings.voicePool || []).find((v) => v.id === id)?.title || id.slice(0, 8)}`;
+  };
+  const button = (caption, aria, onclick) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: caption });
+    b.setAttribute('aria-label', aria);
+    b.addEventListener('click', onclick);
+    return b;
+  };
+  let timer;
+  const close = () => { clearTimeout(timer); note.remove(); };
+  const arm = () => { clearTimeout(timer); timer = setTimeout(close, 8000); };
+  note.append(text,
+    button('다른 목소리', `${name}의 목소리 바꾸기`, () => {
+      const pool = settings.voicePool || [];
+      const id = voiceOf(name, 'fish');
+      if (!pool.some((v) => v.id !== id)) return; // nothing else in the list: keep the voice rather than erase it
+      setFishVoice(name, nextVoice(id, pool, takenBy(name), settings.profiles?.[name]?.gender));
+      label();
+      arm();
+    }),
+    button('✕', '알림 닫기', close));
+  label();
+  arm();
+  box.prepend(note); // the newest on top; the pill stays at the bottom
+  box.querySelectorAll('.zeva-note')[3]?.remove();
+  placeStatus();
 }
 
 // ---- status pill: the one place that shows playback state (pill + the ▶ that started it) ----
 let status = { state: '', item: null };
-let pill = null; // { box: role=status live region, kept in the DOM; btn: the visible pill }
+let pill = null; // { box: role=status live region (pill + voice notices), kept in the DOM; btn: the visible pill }
 
-function setStatus(state, item = null) {
-  if (status.state === state && status.item === item) return; // only touch the DOM on a change
-  status = { state, item };
-  if (playingBtn) playingBtn.textContent = state === 'loading' ? '…' : '■';
+function statusBox() {
   if (!pill) {
-    if (!state) return;
     const box = Object.assign(document.createElement('div'), { className: 'zeva-status' });
     box.setAttribute('role', 'status');
     const btn = Object.assign(document.createElement('button'), { type: 'button', hidden: true });
@@ -101,10 +209,23 @@ function setStatus(state, item = null) {
     document.body.append(box);
     pill = { box, btn, label };
   }
+  return pill.box;
+}
+
+function setStatus(state, item = null) {
+  if (status.state === state && status.item === item) return; // only touch the DOM on a change
+  status = { state, item };
+  if (playingBtn) playingBtn.textContent = state === 'loading' ? '…' : '■';
+  if (!pill && !state) return;
+  statusBox();
   pill.btn.hidden = !state;
   if (!state) return;
   pill.btn.dataset.state = state;
   pill.label.textContent = statusLabel(state, item);
+  placeStatus();
+}
+
+function placeStatus() {
   // Sit just above zeta's input bar (textarea / Send, whichever is higher); 80px from the bottom if not found.
   const top = Math.min(innerHeight - 72, ...[...document.querySelectorAll('textarea[name="message"], button[aria-label="Send"]')]
     .map((e) => e.getBoundingClientRect().top).filter((t) => t > 0));
@@ -117,15 +238,14 @@ function setLastError(v) {
   try { chrome.storage.local.set({ lastError: v }); } catch {}
 }
 
-function fetchAudio(item) {
-  const narrator = item.role === 'narrator';
+function fetchAudio(item, voice) {
   // async wrapper: sendMessage throws synchronously in an orphaned script (extension reloaded)
   return (async () => chrome.runtime.sendMessage({
     type: 'tts',
     role: item.role,
     text: item.text,
     direction: item.direction, // background turns it into a [cue] (unless switched off; never for the narrator)
-    voice: narrator ? settings.narratorVoice : voiceOf(item.name, 'fish'), // '' = Fish's default voice
+    voice,
     speed: settings.rate,
   }))().catch((e) => ({ error: String(e?.message || e) }));
 }
@@ -151,9 +271,14 @@ async function next() {
 }
 
 const AUDIO_BLOCKED = '채팅 화면을 한 번 클릭해야 Fish Audio 음성을 재생할 수 있어요';
+const NO_VOICE = '목소리가 없어요. 설정의 내 목소리 목록에 목소리를 추가해 주세요';
+const NO_NAME = '누구의 대사인지 알 수 없어 목소리를 정하지 않았어요';
 
 async function play(item, g) {
-  if (!item.audio && settings.engine === 'fish') setLastError(`${AUDIO_BLOCKED} (내장 음성으로 대신 읽었어요)`);
+  if (!item.audio && settings.engine === 'fish') {
+    const why = audioCtx?.state !== 'running' ? AUDIO_BLOCKED : item.role === 'character' && !item.name ? NO_NAME : NO_VOICE;
+    setLastError(`${why} (내장 음성으로 대신 읽었어요)`);
+  }
   if (item.audio) {
     if (!item.ready) setStatus('loading', item);
     let r = await item.audio;
@@ -283,13 +408,16 @@ style.textContent = `
 .zeva-c { display: flex; gap: 8px; align-items: flex-start; }
 .zeva-c > img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
 /* full-width, click-through strip that centres the pill; the pill itself is one line, long names get an ellipsis */
-.zeva-status { position: fixed; left: 0; right: 0; bottom: 80px; display: flex; justify-content: center; pointer-events: none; z-index: 2147483647; }
-.zeva-status button { pointer-events: auto; white-space: nowrap; max-width: calc(100% - 24px); min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #fff; background: rgba(30,31,35,.92); border: 1px solid rgba(255,255,255,.15); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
-.zeva-status button[hidden] { display: none; }
-.zeva-status button[data-state=loading] { animation: zeva-pulse 1s ease-in-out infinite alternate; }
-.zeva-status button > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.zeva-status { position: fixed; left: 0; right: 0; bottom: 80px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 2147483647; }
+.zeva-note { pointer-events: auto; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 6px; font-size: 12px; color: #fff; background: rgba(30,31,35,.92); border: 1px solid rgba(255,255,255,.15); border-radius: 8px; padding: 4px 6px 4px 10px; }
+.zeva-note > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zeva-note button { flex: none; font-size: 11px; color: #fff; background: rgba(255,255,255,.12); border: 0; border-radius: 999px; padding: 2px 8px; cursor: pointer; }
+.zeva-status > button { pointer-events: auto; white-space: nowrap; max-width: calc(100% - 24px); min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #fff; background: rgba(30,31,35,.92); border: 1px solid rgba(255,255,255,.15); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+.zeva-status > button[hidden] { display: none; }
+.zeva-status > button[data-state=loading] { animation: zeva-pulse 1s ease-in-out infinite alternate; }
+.zeva-status > button > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .zeva-eq { flex: none; display: none; align-items: flex-end; gap: 2px; height: 10px; }
-.zeva-status button[data-state=speaking] .zeva-eq { display: inline-flex; }
+.zeva-status > button[data-state=speaking] .zeva-eq { display: inline-flex; }
 .zeva-eq i { width: 2px; height: 100%; background: currentColor; animation: zeva-eq .8s ease-in-out infinite alternate; }
 .zeva-eq i:nth-child(2) { animation-delay: -.3s; }
 .zeva-eq i:nth-child(3) { animation-delay: -.6s; }
@@ -410,7 +538,20 @@ function dropStale() {
   if (!document.querySelector('[data-streaming-reply]')) cur = null;
 }
 
+// The list is virtualized, so the cast accumulates as characters scroll by; reset on a room change.
+function updateCast() {
+  let changed = false;
+  for (const img of document.querySelectorAll(AVATAR)) {
+    const avatar = img.src.startsWith('https:') ? img.src : '';
+    const c = cast.find((x) => x.name === img.alt);
+    if (!c) { cast.push({ name: img.alt, avatar }); changed = true; }
+    else if (!c.avatar && avatar) { c.avatar = avatar; changed = true; }
+  }
+  if (changed) try { chrome.storage.local.set({ cast }); } catch {}
+}
+
 function updateCharacter() {
+  updateCast();
   const imgs = document.querySelectorAll(AVATAR);
   const name = imgs[imgs.length - 1]?.alt;
   if (name && name !== settings.currentCharacter) {
@@ -430,10 +571,15 @@ new MutationObserver((muts) => {
     if (card) renderCards(); // re-attach if React re-created the row
     addButtons(); // adding a button triggers one more pass, which finds nothing to add: no loop
     updateCharacter();
+    readPortal();
   }, 50);
 }).observe(document.body, { childList: true, subtree: true, characterData: true });
 
-window.addEventListener('hashchange', () => { stopAll(); closeCards(); cur = null; }); // room switch without reloading the frame
+window.addEventListener('hashchange', () => { // room switch without reloading the frame
+  stopAll(); closeCards(); cur = null;
+  cast = [];
+  try { chrome.storage.local.set({ cast }); } catch {}
+});
 
 // ---- stop on user send; also unlock audio while we have a user gesture in this frame ----
 function onUserGesture() {
