@@ -1,6 +1,6 @@
 // Calls Fish Audio TTS on behalf of the content script and the settings panel, so the API key never reaches the page.
 // API checked against docs.fish.audio on 2026-12-15: POST /v1/tts, model in a `model` HEADER
-// (missing/unknown silently means paid s3-pro, so it is always sent), body = text/reference_id/format/prosody.
+// (missing/unknown silently means paid s3-pro, so it is always sent), body = text/reference_id/format (no prosody: default speed).
 importScripts('parse.js'); // fishText, isVoiceId, speakable
 
 const MODELS = ['s3-pro-free', 's3-pro', 'drama-3'];
@@ -17,7 +17,7 @@ chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() =>
 
 chrome.runtime.onInstalled.addListener(async () => {
   // The OpenAI engine is gone: never send an old OpenAI key anywhere, and fall back to the built-in voice.
-  await chrome.storage.local.remove(['apiKey', 'readNarration', 'narratorVoice']); // narration is no longer read aloud
+  await chrome.storage.local.remove(['apiKey', 'readNarration', 'narratorVoice', 'rate']); // narration and the speed setting are gone
   const { engine } = await chrome.storage.local.get('engine');
   if (engine === 'openai') await chrome.storage.local.set({ engine: 'builtin' });
   await seed();
@@ -111,7 +111,7 @@ async function limited(fn) {
   try { return await fn(); } finally { const next = waiting.shift(); if (next) next(); else active--; }
 }
 
-async function tts({ text, direction, voice, speed }) {
+async function tts({ text, direction, voice }) {
   const { fishKey, fishModel, sendCue } = await chrome.storage.local.get({ fishKey: '', fishModel: 's3-pro-free', sendCue: false });
   if (!speakable(String(text))) return { error: '읽을 글자가 없는 줄이에요' }; // never send a cue alone
   if (!fishKey) return { error: 'Fish Audio API 키가 없어요' };
@@ -130,7 +130,6 @@ async function tts({ text, direction, voice, speed }) {
       text: fishText({ text: String(text), direction: sendCue ? direction : '' }),
       reference_id: voice,
       format: 'mp3',
-      prosody: { speed: Math.min(2, Math.max(0.5, Number(speed) || 1)) },
     }),
   });
   if (!res.ok) return { error: `Fish Audio 오류: ${ERRORS[res.status] || `알 수 없는 오류 (${res.status})`}` };

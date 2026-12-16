@@ -8,7 +8,7 @@
     h1 { font-size: 15px; margin: 0 0 8px; }
     label { display: block; margin: 8px 0 2px; }
     .row { display: flex; gap: 6px; align-items: center; }
-    input[type=password], input[type=text], select, #rate { flex: 1; width: 100%; min-width: 0; box-sizing: border-box; }
+    input[type=password], input[type=text], select { flex: 1; width: 100%; min-width: 0; box-sizing: border-box; }
     .note { color: #666; font-size: 11px; margin-top: 10px; }
     #error, .err { color: #c0392b; font-size: 12px; }
     h2 { font-size: 13px; margin: 12px 0 4px; }
@@ -69,9 +69,6 @@
     <p class="note" id="searchState"></p>
     <a href="https://fish.audio/voice-library/" target="_blank">Fish Audio 목소리 라이브러리 ↗</a>
   </div>
-
-  <label for="rate">속도 <span id="rateValue"></span></label>
-  <input type="range" id="rate" min="0.5" max="2" step="0.1">
 
   <label class="row"><input type="checkbox" id="cardMode"> 카드 모드 (눌러서 넘기기)</label>
 

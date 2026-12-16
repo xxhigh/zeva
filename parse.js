@@ -303,7 +303,14 @@ function cardStep(n, shown, finished, advance) {
   return { shown, reveal: -1, close: finished && (advance || n === 0) };
 }
 
+// Card mode look-ahead: indices of the next `n` cards not shown yet that will be spoken (dialogue with something to say).
+function cardAhead(list, shown, n = 2) {
+  const out = [];
+  for (let i = shown; i < list.length && out.length < n; i++) if (list[i].role === 'character' && speakable(list[i].text)) out.push(i);
+  return out;
+}
+
 // What to show below the cards: '▼' = click to continue, '…' = next card not written yet.
 const cardIndicator = (n, shown, finished) => (shown < n || finished ? '▼' : '…');
 
-if (typeof module !== 'undefined') module.exports = { htmlToRaw, parseSegments, takeNew, groupSegments, groupItems, cardStep, cardIndicator, fishText, cueTags, isVoiceId, statusLabel, speakable, pickVoice, nextVoice, genderWord, profileInfo, mergeProfile };
+if (typeof module !== 'undefined') module.exports = { htmlToRaw, parseSegments, takeNew, groupSegments, groupItems, cardStep, cardAhead, cardIndicator, fishText, cueTags, isVoiceId, statusLabel, speakable, pickVoice, nextVoice, genderWord, profileInfo, mergeProfile };

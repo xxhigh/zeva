@@ -1,4 +1,4 @@
-const DEFAULTS = { autoRead: true, engine: 'builtin', fishKey: '', fishModel: 's3-pro-free', sendCue: false, voices: {}, voicePool: [], poolSeeded: false, cast: [], profiles: {}, rate: 1, cardMode: false, lastError: '' };
+const DEFAULTS = { autoRead: true, engine: 'builtin', fishKey: '', fishModel: 's3-pro-free', sendCue: false, voices: {}, voicePool: [], poolSeeded: false, cast: [], profiles: {}, cardMode: false, lastError: '' };
 const $ = (id) => document.getElementById(id);
 let s = { ...DEFAULTS };
 
@@ -33,7 +33,7 @@ function playUrl(src) {
 async function previewFish(voice, name) {
   $('error').textContent = '불러오는 중...';
   const text = `안녕? ${name ? `나는 ${name}. ` : ''}이 목소리로 대사를 읽어 줄게.`;
-  const r = await chrome.runtime.sendMessage({ type: 'tts', text, direction: '환하게 웃으며 인사하듯', voice, speed: s.rate })
+  const r = await chrome.runtime.sendMessage({ type: 'tts', text, direction: '환하게 웃으며 인사하듯', voice })
     .catch(() => null);
   $('error').textContent = r?.audio ? '' : r?.error || '미리 듣기에 실패했어요 (확장을 다시 열어 주세요)';
   if (r?.audio) playUrl(`data:audio/mpeg;base64,${r.audio}`);
@@ -43,7 +43,6 @@ function previewBuiltin(voiceName, name) {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(`안녕? 나는 ${name}. 이 목소리로 대사를 읽어 줄게.`);
   u.lang = 'ko-KR';
-  u.rate = s.rate;
   u.voice = speechSynthesis.getVoices().find((v) => v.name === voiceName) || null;
   speechSynthesis.speak(u);
 }
@@ -170,7 +169,7 @@ function syncAdded() {
 $('query').onkeydown = (e) => { if (e.key === 'Enter') $('search').click(); };
 
 // ---- settings ----
-const SETTINGS = ['autoRead', 'engine', 'fishKey', 'fishModel', 'sendCue', 'rate', 'cardMode'];
+const SETTINGS = ['autoRead', 'engine', 'fishKey', 'fishModel', 'sendCue', 'cardMode'];
 // Also run on storage changes (the side panel stays open while other tabs/the panel of another window change things);
 // the control the user is in is left alone, so typing isn't disturbed.
 function renderSettings() {
@@ -180,8 +179,6 @@ function renderSettings() {
   set($('fishKey'), 'value', s.fishKey);
   set($('fishModel'), 'value', s.fishModel);
   set($('sendCue'), 'checked', s.sendCue);
-  set($('rate'), 'value', s.rate);
-  $('rateValue').textContent = `${Number(s.rate).toFixed(1)}x`;
   set($('cardMode'), 'checked', s.cardMode);
 }
 const showError = () => { $('error').textContent = s.lastError ? `최근 오류: ${s.lastError}` : ''; };
@@ -197,7 +194,6 @@ for (const r of document.querySelectorAll('input[name=engine]')) r.onchange = (e
 $('fishKey').oninput = (e) => save({ fishKey: e.target.value.trim() }); // input, not change: closing the panel may fire no change
 $('fishModel').onchange = (e) => save({ fishModel: e.target.value });
 $('sendCue').onchange = (e) => save({ sendCue: e.target.checked });
-$('rate').oninput = (e) => { save({ rate: Number(e.target.value) }); $('rateValue').textContent = `${s.rate.toFixed(1)}x`; };
 $('cardMode').onchange = (e) => save({ cardMode: e.target.checked });
 
 // The content script adds characters and assigns voices while the panel is open; don't redraw under the user's cursor.

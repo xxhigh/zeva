@@ -1,8 +1,8 @@
 // Runs inside the chat iframe (frame.pingpong.ai). parse.js is loaded first and provides
 // htmlToRaw / parseSegments / takeNew / groupItems as globals.
 
-const KEYS = ['autoRead', 'engine', 'voices', 'voicePool', 'profiles', 'rate', 'cardMode', 'lastError', 'currentCharacter'];
-const DEFAULTS = { autoRead: true, engine: 'builtin', voices: {}, voicePool: [], profiles: {}, rate: 1, cardMode: false, lastError: '', currentCharacter: '' };
+const KEYS = ['autoRead', 'engine', 'voices', 'voicePool', 'profiles', 'cardMode', 'lastError', 'currentCharacter'];
+const DEFAULTS = { autoRead: true, engine: 'builtin', voices: {}, voicePool: [], profiles: {}, cardMode: false, lastError: '', currentCharacter: '' };
 // The API key is never read or kept here (only background.js and the settings panel use it). storage.onChanged still
 // delivers key changes to this isolated world; they are ignored and never reach the page DOM.
 let settings = { ...DEFAULTS };
@@ -14,6 +14,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   for (const k of KEYS) if (k in changes) settings[k] = changes[k].newValue ?? DEFAULTS[k];
   if (changes.autoRead && !settings.autoRead) stopAll();
   if (changes.cardMode && !settings.cardMode) closeCards();
+  if (changes.fishModel || changes.sendCue) fetched.clear(); // cached audio was made with the old model / cue setting
 });
 
 // ---- DOM reading ----
@@ -66,14 +67,50 @@ function enqueue(items, name) {
   else next();
 }
 
-// Fish audio is requested lazily (the line playing + one ahead, for no gap), so a stop wastes at most 2 paid requests.
+// Fish audio is requested lazily (the line playing + one ahead, for no gap; card mode: up to 2 unrevealed cards
+// ahead), so a stop wastes at most 2-3 paid requests. A card line is asked at most twice per reply: once ahead,
+// once more at reveal only if that failed or the voice changed.
 // Not while audio is blocked (no user gesture in this frame yet): those lines go to the built-in voice unbilled,
 // and requests resume on their own once a click/key has resumed the context (onUserGesture).
 // No voice (empty 내 목소리 목록) means no request either: Fish would pick a random voice.
-function prefetch(item) {
-  if (!item || item.audio || settings.engine !== 'fish' || audioCtx?.state !== 'running') return;
-  const voice = fishVoiceFor(item);
-  if (voice) item.audio = fetchAudio(item, voice).then((r) => { item.ready = true; return r; });
+// quiet: a look-ahead request; a newly assigned voice is announced only when the line itself comes up.
+// Returns whether the line now has a request (new or shared).
+function prefetch(item, quiet = false) {
+  if (!item || item.audio || settings.engine !== 'fish' || audioCtx?.state !== 'running') return false;
+  const voice = fishVoiceFor(item, quiet);
+  if (!voice) return false;
+  // Requests are shared by what is sent (voice, line, cue source), so a card revealed after its look-ahead
+  // request, the same line in the rebuilt final card list, or a ▶ replay never asks again. A cached request never plays
+  // by itself. A failed one stays cached as failed: only a line actually coming up (not quiet) asks again.
+  const key = JSON.stringify([voice, item.direction, item.text]);
+  let entry = fetched.get(key);
+  if (!entry || (entry.failed && !quiet)) {
+    const e = (entry = { ready: false, failed: false });
+    e.audio = fetchAudio(item, voice).then((r) => {
+      e.ready = true;
+      e.failed = !r?.audio;
+      return r;
+    });
+    fetched.delete(key); // re-insert: the newest entries are evicted last
+    fetched.set(key, e);
+    if (fetched.size > 12) fetched.delete(fetched.keys().next().value); // unused look-ahead audio is just dropped
+  }
+  item.ready = entry.ready;
+  item.audio = entry.audio.then((r) => { item.ready = true; return r; });
+  return true;
+}
+const fetched = new Map(); // request key -> { audio: Promise, ready, failed }
+
+// Card mode: keep the next 2 dialogue cards' audio requested before they are revealed (only when cards will speak).
+// Each line is looked ahead at most once per reply (card.asked), whatever the outcome and whatever settings change
+// later: a revealed card then uses that audio if it still matches the voice, otherwise asks once itself.
+function prefetchCards() {
+  if (!card || !settings.autoRead) return;
+  for (const i of cardAhead(card.list, card.shown)) {
+    const item = { ...card.list[i], name: card.list[i].name || settings.currentCharacter };
+    const id = JSON.stringify([item.name, item.direction, item.text]);
+    if (!card.asked.has(id) && prefetch(item, true)) card.asked.add(id);
+  }
 }
 
 // ---- fixed Fish voices: a character without one gets a pool voice once, saved for good ----
@@ -82,30 +119,33 @@ let cast = []; // characters seen in this chat [{name, avatar}], published for t
 // Voices of the other cast members in this chat.
 const takenBy = (name) => cast.filter((c) => c.name !== name).map((c) => voiceOf(c.name, 'fish')).filter(isVoiceId);
 
-function fishVoiceFor(item) {
+const unannounced = new Set(); // characters given a voice by a look-ahead request, announced when their line comes up
+function fishVoiceFor(item, quiet = false) {
   const pool = settings.voicePool || [];
   updateCast(); // a character first seen in this pass (e.g. the prefetched next line) must count as taken for the next pick
   // name falls back to the last character on the page (enqueue); still '' means no speaker known: built-in voice, nothing saved
   const name = item.name;
   if (!pool.length || !name) return voiceOf(name, 'fish');
-  regender(name);
+  const announce = () => (quiet ? unannounced.add(name) : showNotice(name));
+  regender(name, announce);
   if (!voiceOf(name, 'fish')) {
     setFishVoice(name, pickVoice(name, pool, takenBy(name), settings.profiles?.[name]?.gender), true);
-    showNotice(name);
+    announce();
   }
+  if (!quiet && unannounced.has(name)) showNotice(name);
   return voiceOf(name, 'fish');
 }
 
 // A character whose gender became known after it was auto-assigned a pool voice marked with the other gender gets a
 // matching voice instead, if the pool has one. Voices the user chose (auto falsy, also everything saved before 0.3) stay.
-function regender(name) {
+function regender(name, announce = () => showNotice(name)) {
   const gender = settings.profiles?.[name]?.gender;
   const v = settings.voices?.[name];
   const pool = settings.voicePool || [];
   const now = pool.find((x) => x.id === v?.fish)?.gender;
   if (!gender || !v?.auto || !now || now === gender || !pool.some((x) => x.gender === gender)) return;
   setFishVoice(name, pickVoice(name, pool, takenBy(name), gender), true);
-  showNotice(name);
+  announce();
 }
 
 // Only this name is written, over a fresh read and one write at a time: the settings panel or another tab may have saved
@@ -141,6 +181,7 @@ function readPortal() {
 
 // Notices stack above the pill (at most 3, the oldest goes), one per newly voiced character, each gone after 8 s or when closed.
 function showNotice(name) {
+  unannounced.delete(name); // announced once, whatever announced it
   const box = statusBox();
   const note = Object.assign(document.createElement('div'), { className: 'zeva-note' });
   const text = document.createElement('span');
@@ -229,7 +270,6 @@ function fetchAudio(item, voice) {
     text: item.text,
     direction: item.direction, // background turns it into [cue] tags (unless switched off)
     voice,
-    speed: settings.rate,
   }))().catch((e) => ({ error: String(e?.message || e) }));
 }
 
@@ -304,16 +344,15 @@ function speakBuiltin(item) {
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(item.text);
     u.lang = 'ko-KR';
-    u.rate = settings.rate;
     const voices = speechSynthesis.getVoices();
     const charVoice = voices.find((v) => v.name === voiceOf(item.name, 'builtin'));
     if (charVoice) u.voice = charVoice;
     // Chrome sometimes never fires onend (network voices, long lines): also finish when nothing is queued or
-    // speaking any more, and cancel after a generous limit (scaled for slow rates) so the queue can't stall.
+    // speaking any more, and cancel after a generous limit so the queue can't stall.
     const done = () => { clearInterval(poll); clearTimeout(limit); resolve(); };
     // Timers only act on their own utterance: after a stop a newer line may be speaking, and cancel() is global.
     const poll = setInterval(() => { if (utterance !== u || (!speechSynthesis.speaking && !speechSynthesis.pending)) done(); }, 1000);
-    const limit = setTimeout(() => { if (utterance === u) speechSynthesis.cancel(); done(); }, 5000 + item.text.length * 250 / Math.min(1, settings.rate));
+    const limit = setTimeout(() => { if (utterance === u) speechSynthesis.cancel(); done(); }, 5000 + item.text.length * 250);
     u.onend = u.onerror = done;
     setStatus('speaking', item);
     utterance = u; // keep a reference: Chrome can GC an unreferenced utterance and never fire onend
@@ -408,6 +447,7 @@ document.documentElement.append(style);
 
 // Reveal everything: drop the cards, un-hide zeta's own rendering, never speak the rest.
 function closeCards() {
+  for (const name of [...unannounced]) showNotice(name); // voices given ahead to characters whose cards never came up
   if (card && cur?.key === card.key) cur.muted = true;
   card = null;
   for (const row of document.querySelectorAll('[data-zeva-cards]')) row.removeAttribute('data-zeva-cards');
@@ -432,6 +472,7 @@ function stepCards(advance) {
     const item = card.list[r.reveal];
     if (settings.autoRead && item.role === 'character') enqueue([{ ...item }], settings.currentCharacter);
   }
+  prefetchCards();
   renderCards();
 }
 
@@ -481,7 +522,7 @@ function checkStreaming() {
       stopAll();
       closeCards();
       cur = { key, spoken: new Set(), muted: false };
-      if (settings.cardMode) card = { key, list: [], shown: 0, finished: false };
+      if (settings.cardMode) card = { key, list: [], shown: 0, finished: false, asked: new Set() };
     }
     // Walk the whole slide/row, not just the streaming wrapper, so bubbles finished outside it keep their order.
     // .swiper-slide first so a regenerate stream doesn't walk older slides.
@@ -552,7 +593,9 @@ new MutationObserver((muts) => {
 }).observe(document.body, { childList: true, subtree: true, characterData: true });
 
 window.addEventListener('hashchange', () => { // room switch without reloading the frame
+  unannounced.clear(); // before closeCards: no notices for the room just left
   stopAll(); closeCards(); cur = null;
+  fetched.clear();
   cast = [];
   try { chrome.storage.local.set({ cast }); } catch {}
 });
