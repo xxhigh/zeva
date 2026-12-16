@@ -1,3 +1,7 @@
+
+
+
+
 # zeva
 
 **Ze**ta **V**oice **A**ssistant — [제타(zeta-ai.io)](https://zeta-ai.io) 캐릭터의 대사를 내가 고른 목소리로 읽어 주는 크롬 확장 프로그램입니다.
@@ -6,9 +10,9 @@
 
 > 제타의 공식 기능이 아닌 비공식 확장 프로그램입니다. 데스크톱 크롬 전용입니다(크롬 114 이상).
 
-[![비주얼 노벨 모드로 대사를 듣는 데모 영상](assets/playdemo.jpg)](assets/playdemo.mp4)
+### Demo
 
-▶ 위 그림을 누르면 [데모 영상(21초, 소리 있음)](assets/playdemo.mp4)이 열립니다. 비주얼 노벨 모드에서 카드를 넘기며 캐릭터 목소리로 대사를 듣는 장면입니다.
+https://github.com/user-attachments/assets/3bc6dbd0-16e6-4f91-a76c-e6a570d1a175
 
 ## 기능 한눈에 보기
 
