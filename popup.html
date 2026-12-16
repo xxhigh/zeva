@@ -46,7 +46,7 @@
       <option value="drama-3">drama-3 (유료)</option>
     </select>
 
-    <label class="row"><input type="checkbox" id="sendCue"> 설명문을 연기 지시로 보내기</label>
+    <label class="row"><input type="checkbox" id="sendCue"> 설명문에서 말투를 읽어 연기 지시로 보내기 (실험)</label>
   </div>
 
   <h2>캐릭터 목소리</h2>
@@ -55,9 +55,6 @@
   <p class="note" id="autoHint">(자동 배정)은 다음에 읽을 때 내 목소리 목록에서 다시 정해요. 같은 규칙으로 고르니 대개 전과 같은 목소리가 돼요. 바꾸려면 목록에서 직접 고르세요.</p>
 
   <div id="fishVoices">
-    <h2>내레이터 목소리</h2>
-    <div id="narrator"></div>
-
     <h2>내 목소리 목록</h2>
     <p class="note">새 캐릭터는 이 목록에서 목소리를 자동으로 받아요. 목소리마다 성별을 정해 두면, 제타 프로필에서 성별을 알아낸 캐릭터에게 같은 성별의 목소리를 줘요. 자동으로 받은 목소리가 다른 성별로 정해져 있으면 바꿔 주고, 직접 고른 목소리와 미지정 목소리는 바꾸지 않아요.</p>
     <div id="pool" class="list"></div>
@@ -76,10 +73,9 @@
   <label for="rate">속도 <span id="rateValue"></span></label>
   <input type="range" id="rate" min="0.5" max="2" step="0.1">
 
-  <label class="row"><input type="checkbox" id="readNarration"> 설명문도 읽기</label>
   <label class="row"><input type="checkbox" id="cardMode"> 카드 모드 (눌러서 넘기기)</label>
 
-  <p class="note">Fish Audio 모드에서는 대사와, 연기 지시로 보내는 그 앞의 설명문이 Fish Audio로 전송돼요. "설명문도 읽기"를 켜면 설명문 전체도 전송돼요. Fish Audio 약관상 보낸 내용은 모델 개선에 쓰일 수 있고, 성적으로 노골적인 내용은 금지돼 있어요. API 키는 이 브라우저에만 저장돼요. Fish Audio 음성은 AI가 생성한 목소리예요. 내장 음성 중 일부(예: "Google 한국의")는 텍스트를 Google 서버로 보내 읽어요.</p>
+  <p class="note">Fish Audio 모드에서는 대사만 Fish Audio로 전송돼요(연기 지시를 켜면 [whispering] 같은 짧은 영어 지시가 붙어요). 설명문은 읽지도 보내지도 않아요. Fish Audio 약관상 보낸 내용은 모델 개선에 쓰일 수 있고, 성적으로 노골적인 내용은 금지돼 있어요. API 키는 이 브라우저에만 저장돼요. Fish Audio 음성은 AI가 생성한 목소리예요. 내장 음성 중 일부(예: "Google 한국의")는 텍스트를 Google 서버로 보내 읽어요.</p>
   <p id="error"></p>
 
   <script src="parse.js"></script>

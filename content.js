@@ -1,8 +1,8 @@
 // Runs inside the chat iframe (frame.pingpong.ai). parse.js is loaded first and provides
-// htmlToRaw / parseSegments / takeNew as globals.
+// htmlToRaw / parseSegments / takeNew / groupItems as globals.
 
-const KEYS = ['autoRead', 'engine', 'voices', 'voicePool', 'profiles', 'narratorVoice', 'rate', 'readNarration', 'cardMode', 'lastError', 'currentCharacter'];
-const DEFAULTS = { autoRead: true, engine: 'builtin', voices: {}, voicePool: [], profiles: {}, narratorVoice: '', rate: 1, readNarration: false, cardMode: false, lastError: '', currentCharacter: '' };
+const KEYS = ['autoRead', 'engine', 'voices', 'voicePool', 'profiles', 'rate', 'cardMode', 'lastError', 'currentCharacter'];
+const DEFAULTS = { autoRead: true, engine: 'builtin', voices: {}, voicePool: [], profiles: {}, rate: 1, cardMode: false, lastError: '', currentCharacter: '' };
 // The API key is never read or kept here (only background.js and the settings panel use it). storage.onChanged still
 // delivers key changes to this isolated world; they are ignored and never reach the page DOM.
 let settings = { ...DEFAULTS };
@@ -25,26 +25,20 @@ function bodyRaw(block) {
   return body ? htmlToRaw((body.querySelector('.chat') || body).innerHTML) : '';
 }
 
-// For ▶: one block plus the outside-bubble narration right before it.
-function blockRaw(block) {
-  const outside = block.previousElementSibling?.querySelector('div.bg-gray-main');
-  return [outside && htmlToRaw(outside.innerHTML), bodyRaw(block)].filter(Boolean).join('\n\n');
-}
-
-// For auto-read: a reply row can hold several character blocks with outside narration between
-// them. Walk it in DOM order -> [{name, avatar, raw}], one group per block (narration since the previous
-// block + that block's body); narration after the last block (e.g. still streaming) is a final group.
+// For auto-read and cards: a reply row can hold several character blocks with outside narration between
+// them (never spoken nor a cue; card mode shows it). Walk it in DOM order -> [{name, avatar, outside, raw}], one group per block (outside narration since the
+// previous block, and that block's body); narration after the last block (e.g. still streaming) is a final group.
 function rowGroups(root) {
   const groups = [];
   let pending = [];
+  const outside = () => pending.filter(Boolean).join('\n\n');
   for (const el of root.querySelectorAll(`div.bg-gray-main, ${AVATAR}`)) {
     if (el.tagName === 'DIV') { pending.push(htmlToRaw(el.innerHTML)); continue; }
-    pending.push(bodyRaw(el.parentElement.parentElement));
     const avatar = el.src.startsWith('https:') ? el.src : ''; // only https images go into the cards
-    groups.push({ name: el.alt, avatar, raw: pending.filter(Boolean).join('\n\n') });
+    groups.push({ name: el.alt, avatar, outside: outside(), raw: bodyRaw(el.parentElement.parentElement) });
     pending = [];
   }
-  if (pending.length) groups.push({ name: groups.at(-1)?.name || '', avatar: groups.at(-1)?.avatar || '', raw: pending.filter(Boolean).join('\n\n') });
+  if (pending.length) groups.push({ name: groups.at(-1)?.name || '', avatar: groups.at(-1)?.avatar || '', outside: outside(), raw: '' });
   return groups;
 }
 
@@ -82,25 +76,15 @@ function prefetch(item) {
   if (voice) item.audio = fetchAudio(item, voice).then((r) => { item.ready = true; return r; });
 }
 
-// ---- fixed Fish voices: a character (or the narrator) without one gets a pool voice once, saved for good ----
+// ---- fixed Fish voices: a character without one gets a pool voice once, saved for good ----
 let cast = []; // characters seen in this chat [{name, avatar}], published for the settings panel
 
-function saveSettings(patch) {
-  Object.assign(settings, patch);
-  try { chrome.storage.local.set(patch); } catch {} // orphaned script: keep the choice for this page at least
-}
-
-// Voices of everyone else in this chat: the narrator (unless name is '', the narrator itself) and the other cast members.
-const takenBy = (name) =>
-  [name ? settings.narratorVoice : '', ...cast.filter((c) => c.name !== name).map((c) => voiceOf(c.name, 'fish'))].filter(isVoiceId);
+// Voices of the other cast members in this chat.
+const takenBy = (name) => cast.filter((c) => c.name !== name).map((c) => voiceOf(c.name, 'fish')).filter(isVoiceId);
 
 function fishVoiceFor(item) {
   const pool = settings.voicePool || [];
   updateCast(); // a character first seen in this pass (e.g. the prefetched next line) must count as taken for the next pick
-  if (item.role === 'narrator') {
-    if (!isVoiceId(settings.narratorVoice) && pool.length) saveSettings({ narratorVoice: pickVoice('내레이터', pool, takenBy('')) });
-    return isVoiceId(settings.narratorVoice) ? settings.narratorVoice : '';
-  }
   // name falls back to the last character on the page (enqueue); still '' means no speaker known: built-in voice, nothing saved
   const name = item.name;
   if (!pool.length || !name) return voiceOf(name, 'fish');
@@ -242,9 +226,8 @@ function fetchAudio(item, voice) {
   // async wrapper: sendMessage throws synchronously in an orphaned script (extension reloaded)
   return (async () => chrome.runtime.sendMessage({
     type: 'tts',
-    role: item.role,
     text: item.text,
-    direction: item.direction, // background turns it into a [cue] (unless switched off; never for the narrator)
+    direction: item.direction, // background turns it into [cue] tags (unless switched off)
     voice,
     speed: settings.rate,
   }))().catch((e) => ({ error: String(e?.message || e) }));
@@ -276,7 +259,7 @@ const NO_NAME = '누구의 대사인지 알 수 없어 목소리를 정하지 �
 
 async function play(item, g) {
   if (!item.audio && settings.engine === 'fish') {
-    const why = audioCtx?.state !== 'running' ? AUDIO_BLOCKED : item.role === 'character' && !item.name ? NO_NAME : NO_VOICE;
+    const why = audioCtx?.state !== 'running' ? AUDIO_BLOCKED : !item.name ? NO_NAME : NO_VOICE;
     setLastError(`${why} (내장 음성으로 대신 읽었어요)`);
   }
   if (item.audio) {
@@ -324,14 +307,7 @@ function speakBuiltin(item) {
     u.rate = settings.rate;
     const voices = speechSynthesis.getVoices();
     const charVoice = voices.find((v) => v.name === voiceOf(item.name, 'builtin'));
-    if (item.role === 'narrator') {
-      // A different Korean voice if there is one, otherwise the same voice pitched down.
-      const other = voices.find((v) => v.lang.startsWith('ko') && v.name !== (charVoice?.name || ''));
-      if (other && charVoice) u.voice = other;
-      else u.pitch = 0.7;
-    } else if (charVoice) {
-      u.voice = charVoice;
-    }
+    if (charVoice) u.voice = charVoice;
     // Chrome sometimes never fires onend (network voices, long lines): also finish when nothing is queued or
     // speaking any more, and cancel after a generous limit (scaled for slow rates) so the queue can't stall.
     const done = () => { clearInterval(poll); clearTimeout(limit); resolve(); };
@@ -368,7 +344,7 @@ function onPlay(btn, block) {
   if (playingBtn === btn) return stopAll();
   stopAll();
   const name = block.querySelector(AVATAR)?.alt || '';
-  const items = takeNew(parseSegments(blockRaw(block), false), new Set(), settings.readNarration);
+  const items = takeNew(parseSegments(bodyRaw(block), false), new Set());
   if (!items.length) return;
   playingBtn = btn;
   btn.textContent = '■';
@@ -439,7 +415,7 @@ function closeCards() {
 }
 
 function updateCards(groups, finished) {
-  const list = groupItems(groups, !finished, new Set(), true);
+  const list = groupItems(groups, !finished, new Set(), true); // with the narration cards
   // Never shrink while streaming (e.g. a half-mounted re-render); the finished DOM always wins.
   if (finished || list.length >= card.list.length) card.list = list;
   card.shown = Math.min(card.shown, card.list.length);
@@ -454,7 +430,7 @@ function stepCards(advance) {
   if (r.reveal >= 0) {
     if (advance) stopAll();
     const item = card.list[r.reveal];
-    if (settings.autoRead && (item.role === 'character' || settings.readNarration)) enqueue([{ ...item }], settings.currentCharacter);
+    if (settings.autoRead && item.role === 'character') enqueue([{ ...item }], settings.currentCharacter);
   }
   renderCards();
 }
@@ -477,7 +453,7 @@ function renderCards() {
   box.zevaSig = sig;
   const el = (cls, text) => Object.assign(document.createElement('div'), { className: cls, textContent: text });
   const cards = shown.map((item) => {
-    if (item.role === 'narrator') return el('zeva-n', item.text);
+    if (item.role === 'narration') return el('zeva-n', item.text);
     const col = el('', '');
     col.append(el('zeva-name', item.name), el('zeva-d', item.text));
     if (!item.avatar) return col;
@@ -512,7 +488,7 @@ function checkStreaming() {
     const root = el.closest('.swiper-slide, [data-key]') || el;
     if (card?.key === key) updateCards(rowGroups(root), false); // card mode speaks on reveal instead
     else if (settings.autoRead && !cur.muted) {
-      enqueue(groupItems(rowGroups(root), true, cur.spoken, settings.readNarration), settings.currentCharacter);
+      enqueue(groupItems(rowGroups(root), true, cur.spoken), settings.currentCharacter);
     }
     return;
   }
@@ -528,7 +504,7 @@ function checkStreaming() {
   // Read what the final DOM has that wasn't spoken yet (the last paragraph was withheld while streaming).
   if (isCard) updateCards(groups, true);
   else if (settings.autoRead && !cur.muted) {
-    enqueue(groupItems(groups, false, cur.spoken, settings.readNarration), settings.currentCharacter);
+    enqueue(groupItems(groups, false, cur.spoken), settings.currentCharacter);
   }
   cur = null;
 }

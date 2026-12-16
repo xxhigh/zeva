@@ -1,4 +1,4 @@
-const DEFAULTS = { autoRead: true, engine: 'builtin', fishKey: '', fishModel: 's3-pro-free', sendCue: false, voices: {}, voicePool: [], poolSeeded: false, cast: [], profiles: {}, narratorVoice: '', rate: 1, readNarration: false, cardMode: false, lastError: '' };
+const DEFAULTS = { autoRead: true, engine: 'builtin', fishKey: '', fishModel: 's3-pro-free', sendCue: false, voices: {}, voicePool: [], poolSeeded: false, cast: [], profiles: {}, rate: 1, cardMode: false, lastError: '' };
 const $ = (id) => document.getElementById(id);
 let s = { ...DEFAULTS };
 
@@ -12,9 +12,8 @@ const update = (key, change, extra = {}) => (writes = writes.then(async () => {
   await save({ [key]: change(cur), ...extra });
 }).catch(() => {}));
 // What (자동 배정) would give now, by the content script's rule, so its preview plays that voice.
-const autoVoice = (name) => pickVoice(name || '내레이터', s.voicePool,
-  [name ? s.narratorVoice : '', ...s.cast.filter((c) => c.name !== name).map((c) => s.voices[c.name]?.fish)].filter(isVoiceId),
-  name && s.profiles[name]?.gender);
+const autoVoice = (name) => pickVoice(name, s.voicePool,
+  s.cast.filter((c) => c.name !== name).map((c) => s.voices[c.name]?.fish).filter(isVoiceId), s.profiles[name]?.gender);
 const GENDERS = { f: '여성', m: '남성' };
 const fishVoice = (v, name) => (isVoiceId(v) ? v : autoVoice(name)); // a malformed stored ID is replaced like none
 const isHttps = (u) => /^https:/.test(u || '');
@@ -33,8 +32,8 @@ function playUrl(src) {
 
 async function previewFish(voice, name) {
   $('error').textContent = '불러오는 중...';
-  const text = `안녕? 나는 ${name || '내레이터'}. 이 목소리로 대사를 읽어 줄게.`;
-  const r = await chrome.runtime.sendMessage({ type: 'tts', role: 'character', text, direction: '밝고 친근하게 인사하듯', voice, speed: s.rate })
+  const text = `안녕? ${name ? `나는 ${name}. ` : ''}이 목소리로 대사를 읽어 줄게.`;
+  const r = await chrome.runtime.sendMessage({ type: 'tts', text, direction: '환하게 웃으며 인사하듯', voice, speed: s.rate })
     .catch(() => null);
   $('error').textContent = r?.audio ? '' : r?.error || '미리 듣기에 실패했어요 (확장을 다시 열어 주세요)';
   if (r?.audio) playUrl(`data:audio/mpeg;base64,${r.audio}`);
@@ -93,9 +92,6 @@ function renderVoices() {
     const controls = fish ? fishControl(voice(), setVoice) : [builtinControl(voice(), setVoice)];
     return el('div', { className: 'item' }, head, ...controls.map((c) => el('div', { className: 'row' }, c)));
   }));
-  const [select, raw] = fishControl(s.narratorVoice, (v) => save({ narratorVoice: v })); // its own key: nothing else to erase
-  $('narrator').replaceChildren(el('div', { className: 'row' }, select, button('미리 듣기', '내레이터 미리 듣기', () => previewFish(fishVoice(s.narratorVoice, ''), ''))),
-    el('div', { className: 'row' }, raw));
 }
 
 // ---- 내 목소리 목록 ----
@@ -174,7 +170,7 @@ function syncAdded() {
 $('query').onkeydown = (e) => { if (e.key === 'Enter') $('search').click(); };
 
 // ---- settings ----
-const SETTINGS = ['autoRead', 'engine', 'fishKey', 'fishModel', 'sendCue', 'rate', 'readNarration', 'cardMode'];
+const SETTINGS = ['autoRead', 'engine', 'fishKey', 'fishModel', 'sendCue', 'rate', 'cardMode'];
 // Also run on storage changes (the side panel stays open while other tabs/the panel of another window change things);
 // the control the user is in is left alone, so typing isn't disturbed.
 function renderSettings() {
@@ -186,7 +182,6 @@ function renderSettings() {
   set($('sendCue'), 'checked', s.sendCue);
   set($('rate'), 'value', s.rate);
   $('rateValue').textContent = `${Number(s.rate).toFixed(1)}x`;
-  set($('readNarration'), 'checked', s.readNarration);
   set($('cardMode'), 'checked', s.cardMode);
 }
 const showError = () => { $('error').textContent = s.lastError ? `최근 오류: ${s.lastError}` : ''; };
@@ -203,7 +198,6 @@ $('fishKey').oninput = (e) => save({ fishKey: e.target.value.trim() }); // input
 $('fishModel').onchange = (e) => save({ fishModel: e.target.value });
 $('sendCue').onchange = (e) => save({ sendCue: e.target.checked });
 $('rate').oninput = (e) => { save({ rate: Number(e.target.value) }); $('rateValue').textContent = `${s.rate.toFixed(1)}x`; };
-$('readNarration').onchange = (e) => save({ readNarration: e.target.checked });
 $('cardMode').onchange = (e) => save({ cardMode: e.target.checked });
 
 // The content script adds characters and assigns voices while the panel is open; don't redraw under the user's cursor.
@@ -214,14 +208,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.lastError) showError();
   if (changes.engine) showEngine(); // not deferred: only visibility, nothing under the cursor
   if (changes.voicePool) renderPool();
-  if (changes.cast || changes.voices || changes.voicePool || changes.narratorVoice || changes.profiles || changes.engine) redrawVoices();
+  if (changes.cast || changes.voices || changes.voicePool || changes.profiles || changes.engine) redrawVoices();
 });
-// A redraw is skipped only while the user is in a character/narrator control of the focused panel (an open native select
+// A redraw is skipped only while the user is in a character voice control of the focused panel (an open native select
 // keeps focus, so it isn't closed under them). It runs once focus leaves those controls or the panel (back to the chat),
 // or the panel is hidden. If hasFocus() were false with a dropdown open, the worst case is a redraw that closes it.
 let redrawPending = false;
 function redrawVoices() {
-  redrawPending = document.hasFocus() && !!document.activeElement?.closest('#cast, #narrator');
+  redrawPending = document.hasFocus() && !!document.activeElement?.closest('#cast');
   if (!redrawPending) renderVoices();
 }
 // After focus has moved: re-sync a settings control skipped while focused (setting .value fires no input/change, so no

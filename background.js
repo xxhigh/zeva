@@ -17,7 +17,7 @@ chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() =>
 
 chrome.runtime.onInstalled.addListener(async () => {
   // The OpenAI engine is gone: never send an old OpenAI key anywhere, and fall back to the built-in voice.
-  await chrome.storage.local.remove('apiKey');
+  await chrome.storage.local.remove(['apiKey', 'readNarration', 'narratorVoice']); // narration is no longer read aloud
   const { engine } = await chrome.storage.local.get('engine');
   if (engine === 'openai') await chrome.storage.local.set({ engine: 'builtin' });
   await seed();
@@ -111,7 +111,7 @@ async function limited(fn) {
   try { return await fn(); } finally { const next = waiting.shift(); if (next) next(); else active--; }
 }
 
-async function tts({ role, text, direction, voice, speed }) {
+async function tts({ text, direction, voice, speed }) {
   const { fishKey, fishModel, sendCue } = await chrome.storage.local.get({ fishKey: '', fishModel: 's3-pro-free', sendCue: false });
   if (!speakable(String(text))) return { error: '읽을 글자가 없는 줄이에요' }; // never send a cue alone
   if (!fishKey) return { error: 'Fish Audio API 키가 없어요' };
@@ -127,7 +127,7 @@ async function tts({ role, text, direction, voice, speed }) {
       model: MODELS.includes(fishModel) ? fishModel : 's3-pro-free',
     },
     body: JSON.stringify({
-      text: fishText({ role, text: String(text), direction: sendCue ? direction : '' }),
+      text: fishText({ text: String(text), direction: sendCue ? direction : '' }),
       reference_id: voice,
       format: 'mp3',
       prosody: { speed: Math.min(2, Math.max(0.5, Number(speed) || 1)) },

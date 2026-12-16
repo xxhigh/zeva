@@ -29,48 +29,118 @@ function parseSegments(raw, streaming) {
   return out;
 }
 
-// Segments -> speech items not yet in `spoken` (a Set, mutated). Each dialogue carries the
-// narration right before it as its acting direction.
+// Segments -> speech items not yet in `spoken` (a Set, mutated). The first speakable dialogue after a narration carries
+// it as its acting direction; the lines after it get none (a cue like [sighing] repeated on every line sounds wrong).
+// Spoken-before lines still consume it, so a later streaming pass gives the same result.
 // shortcut: dedupe is by text, so a line repeated verbatim in one reply is spoken once; key by position if that matters.
-function takeNew(segments, spoken, withNarration) {
+// withNarration: also narration items (role 'narration'), only for card mode to show; narration is never spoken.
+function takeNew(segments, spoken, withNarration = false) {
   const items = [];
   let direction = '';
   for (const s of segments) {
-    if (s.type === 'narration') direction = s.text;
+    if (s.type === 'narration' && !s.outside) direction = s.text; // scene text outside the bubble is no acting direction
+    const own = s.type === 'dialogue' ? direction : '';
+    if (s.type === 'dialogue' && speakable(s.text)) direction = '';
     const key = s.type + '|' + s.text;
     if (spoken.has(key) || (s.type === 'narration' && !withNarration)) continue;
     spoken.add(key);
     items.push(s.type === 'dialogue'
-      ? { role: 'character', text: s.text, direction }
-      : { role: 'narrator', text: s.text, direction: '' });
+      ? { role: 'character', text: s.text, direction: own }
+      : { role: 'narration', text: s.text, direction: '' });
   }
   return items;
 }
 
-// A reply row as [{name, avatar, raw}] groups (one per character bubble) -> new speech items tagged with
+// A reply row as [{name, avatar, outside, raw}] groups (one per character bubble) -> new speech items tagged with
 // the group's name and avatar (avatar only if the group has one). Only the last group can still be streaming, so only it withholds its last paragraph.
-function groupItems(groups, streaming, spoken, withNarration) {
+// A group {outside, raw} -> segments: the narration box(es) before the bubble (scene: always narration, so it is shown
+// as a card but never spoken and never an acting direction), then the bubble body. While streaming, the last paragraph is withheld from
+// the body, or from the outside text if there is no body yet.
+function groupSegments(g, streaming) {
+  return [...parseSegments(g.outside || '', streaming && !g.raw).map((s) => ({ ...s, type: 'narration', outside: true })), ...parseSegments(g.raw || '', streaming)];
+}
+
+function groupItems(groups, streaming, spoken, withNarration = false) {
   return groups.flatMap((g, i) =>
-    takeNew(parseSegments(g.raw, streaming && i === groups.length - 1), spoken, withNarration)
+    takeNew(groupSegments(g, streaming && i === groups.length - 1), spoken, withNarration)
       .map((item) => ({ ...item, name: g.name, ...(g.avatar && { avatar: g.avatar }) })));
 }
 
-// Speech item -> Fish Audio text: the acting direction as a leading [cue] (Fish's inline emotion syntax).
-// Narrator items and an empty direction send the line alone. Long directions are cut at the last
-// sentence/phrase end within the cap if that keeps most of it, otherwise hard-cut.
-// Page text must not act as Fish control syntax ([cue], <whisper>…</whisper>, <|speaker:1|>), so brackets
-// in the spoken line become look-alikes and are still read; the direction's brackets are dropped.
-const CUE_MAX = 150;
-const defang = (s) => String(s).replace(/\[/g, '(').replace(/]/g, ')').replace(/</g, '‹').replace(/>/g, '›');
-function fishText({ role, text, direction }) {
-  let d = role === 'narrator' ? '' : defang(String(direction || '').replace(/[[\]\r\n]+/g, ' ')).replace(/\s+/g, ' ').trim();
-  if (d.length > CUE_MAX) {
-    const cut = d.slice(0, CUE_MAX).replace(/[\uD800-\uDBFF]$/, ''); // don't leave half a surrogate pair
-    const end = cut.match(/^.*[.!?,…~。]/)?.[0] || '';
-    d = (end.length >= CUE_MAX / 2 ? end : cut).trim();
+// Narration -> at most 2 short English delivery cues for Fish Audio (its documented [bracket] style, e.g. [whispering]);
+// the Korean narration itself is never sent: the model read long Korean cues aloud. Precision over recall: each stem is
+// tied to speech/expression words where Korean stems are ambiguous (겨울/거울/서울, 화면/대화, 떨어지, 차가운 바람).
+// [regex, cue, group, delivery]: one cue per group (laughing/chuckling/smiling), delivery cues (how the line sounds)
+// win over plain emotions, then the kept ones follow the narration's word order.
+// shortcut: narration inside the bubble about other people ("사람들이 웃으며 지나갔다") still gives a cue; needs a parser.
+// Mood words count only with a person-ish noun after them ("슬픈 표정", not "슬픈 영화", "우울한 날씨").
+const FACE = '(?:목소리|말투|표정|얼굴|눈빛|미소|기색|눈|듯)';
+// Speech words count only before a speech verb ("급하게 말했다", not "급하게 먹다가").
+const SAY = '(?:말|외|물|불|대답|덧붙|소리|속삭|웃|미소|타이르)';
+const CUES = [
+  [/속삭|귓속말/, 'whispering', 'soft', 1],
+  [/나지막(?!한 (?:언덕|담|산|지붕|돌담|건물))|낮은 목소리|목소리를 낮|작은 목소리|작게 (?:말|중얼)/, 'softly', 'soft', 1],
+  [/소리치|소리친|소리쳤|외치|외친|외쳤|소리를 지르|소리 지르|소리를 질|소리 질|고함|버럭|악을 썼|악을 쓰|언성을 높|큰 소리로(?! 웃)|비명을 질|비명을 지르/, 'shouting', 'loud', 1],
+  [/웃음을 터[뜨트]|크게 웃|소리 내어 웃|깔깔|킥킥|낄낄|껄껄/, 'laughing', 'laugh', 1],
+  [/피식|키득|쿡쿡(?:거|대| 웃)|작게 웃|살짝 웃|픽 웃/, 'chuckling', 'laugh', 1],
+  [/미소(?!년|녀|를 지우|를 거두|가 사라|가 굳|가 걷)|싱긋|빙긋|생긋|웃음을 (?:감추|참|숨기)지 못|(?<![비코헛쓴]|안 |못 )(?:웃으며|웃으시|웃고 |웃으면서|웃었|웃는다|웃어 보|웃음을 지|웃음 지)/, 'smiling', 'laugh', 1],
+  [/흐느|오열|엉엉/, 'sobbing', 'cry', 1],
+  [/(?<![가-힣])(?<!(?:폰|전화|종|알람|벨|사이렌|기)이 )(?:울(?:었|며(?! 겨자)|면서|고 (?!싶)|음을(?! 그치)|음이|기 시작)|운다(?![가-힣]))/, 'crying', 'cry', 1],
+  [/눈물(?! 나게| 자국)|울먹|훌쩍(?:이|거|였)|눈시울[이을] 붉|목이 메|목멘|(?<![가-힣])울 것 같/, 'tearful', 'cry', 1],
+  [/한숨(?!도| ?(?:자|잤|잘|푹))/, 'sighing', 'sigh', 1],
+  [/떨리는 목소리|목소리[가를]? (?:\S+ )?떨(?!어)/, 'trembling voice', 'tremble', 1],
+  [/헐떡|숨을 몰아|숨이 차|숨을 헐/, 'out of breath', 'breath', 1],
+  [/중얼|혼잣말|웅얼|우물거/, 'mumbling', 'mumble', 1],
+  [/망설|머뭇|주저(?!앉)|말끝을 흐|말을 더듬/, 'hesitant', 'hesitate', 1],
+  [new RegExp(`(?:다급하게|다급히|급하게|서둘러|황급히) ${SAY}|다급한 (?:목소리|말투|외침)`), 'urgently', 'urgent', 1],
+  [/애원|빌며|매달리듯/, 'pleading', 'plead', 1],
+  [/(?<![가-힣])화(?:를 내|를 냈|내|냈|가 나(?:서|는|[ .,!])|가 난|가 났|난|났)|분노|격분|노려보|노려봤|이를 갈/, 'angry', 'anger', 0],
+  [/짜증|못마땅|퉁명|투덜/, 'annoyed', 'anger', 0],
+  [/차갑게(?! ?(?:식|얼|굴었나|굴었던가))|차가운 (?:목소리|말투|눈빛|표정|시선)|냉랭|싸늘(?:하게|한 (?:목소리|말투|눈빛|표정|시선|미소))/, 'cold', 'cold', 0],
+  [/다정|상냥|나긋|부드럽게 (?:말|웃|속삭|미소|물|대답|타이르)|부드러운 (?:목소리|말투|미소)|따뜻하게 (?:말|웃|미소|대답)|따뜻한 (?:목소리|말투|미소)/, 'gently', 'gentle', 0],
+  [/(?<!안 )(?:놀라(?!운|울)|놀란|놀랐)|화들짝|눈이 휘둥/, 'surprised', 'surprise', 0],
+  [/당황|허둥|안절부절/, 'flustered', 'surprise', 0],
+  [/수줍|부끄(?!러운 줄)|쑥스|(?:얼굴|볼|뺨|귀)(?:이|가|을|를|까지) (?:붉(?!으락)|빨개(?!질 정도))/, 'shy', 'shy', 0],
+  [new RegExp(`슬프|슬퍼|슬펐|슬픈 ${FACE}|우울하게|우울해|우울한 ${FACE}|쓸쓸하게|쓸쓸히|쓸쓸한 ${FACE}|침울|서글`), 'sad', 'sad', 0],
+  [new RegExp(`기쁘|기뻐|기뻤|기쁜 ${FACE}`), 'happy', 'joy', 0],
+  [/신나서|신났|신이 나|들뜬 (?:목소리|얼굴|표정|마음)|들떠|들떴|(?<!설레)설레(?!설레|발)|설렜/, 'excited', 'joy', 0],
+  [/비꼬|빈정|비아냥/, 'sarcastic', 'sneer', 0],
+  [/(?<!들의 )비웃|코웃음|콧방귀/, 'scoffing', 'sneer', 0],
+  [/놀리듯|놀리는 듯|장난스럽|장난기|장난치|능글/, 'teasing', 'tease', 0],
+  [/진지하게|진지한 (?:얼굴|표정|목소리|눈빛|말투)|엄숙한 (?:얼굴|표정|목소리|말투)/, 'serious', 'serious', 0],
+  [/단호(?!박)/, 'firm', 'serious', 0],
+  [/불안(?!정)|초조|긴장(?!을 풀|이 풀|감|을 늦)/, 'nervous', 'fear', 0],
+  [/겁에 질|겁먹|겁을 먹|두려|무서워|무서웠/, 'scared', 'fear', 0],
+  [/피곤|지친|지쳐|지쳤|기진맥진/, 'tired', 'tired', 0],
+  [/졸린|졸려|하품|잠긴 목소리|비몽사몽/, 'sleepy', 'tired', 0],
+].map(([re, ...rest]) => [new RegExp(re.source, 'g'), ...rest]);
+// Right after the matched words: "화내지 않", "불안해 보이지 않", "눈물 한 방울 흘리지 않", "당황한 기색 없이",
+// "화가 난 것 같지 않", "다정함이라고는 없는" cancel it; "참지 못했다", "숨기지 않았다" don't (other verbs).
+const NEGATED = /^[가-힣]{0,3} ?(?:(?:것|듯) 같지 ?않|(?:이라고는|라고는) ?없|(?:(?:한 방울|하나|조차|기색|티를?|내색)[가-힣]{0,2} ?(?:하나 )?)?(?:(?:보이|흘리|나|짓|쉬|내)지 ?)?(?:않|없|못하|말고))/;
+// Opposite cues never go together: the later words (closest to the line) win.
+const CLASH = new Set(['cry laugh', 'loud soft', 'joy sad', 'cold gentle', 'anger gentle', 'serious tremble', 'hesitate serious', 'fear serious']);
+function cueTags(direction) {
+  const t = String(direction || '');
+  const found = [];
+  for (const [re, cue, group, delivery] of CUES) {
+    for (const m of t.matchAll(re)) {
+      if (!NEGATED.test(t.slice(m.index + m[0].length, m.index + m[0].length + 16))) { found.push({ at: m.index, cue, group, delivery }); break; }
+    }
   }
+  found.sort((x, y) => x.at - y.at);
+  const one = found.filter((f, i) => found.findIndex((g) => g.group === f.group) === i
+    && !found.some((g) => g.at > f.at && CLASH.has([f.group, g.group].sort().join(' '))));
+  return [...one.filter((f) => f.delivery), ...one.filter((f) => !f.delivery)].slice(0, 2).sort((x, y) => x.at - y.at).map((f) => f.cue);
+}
+
+// Speech item -> Fish Audio text: cues from the acting direction as leading [cue] tags (Fish's inline emotion syntax).
+// A direction without recognised words sends the line alone.
+// Page text must not act as Fish control syntax ([cue], <whisper>…</whisper>, <|speaker:1|>), so brackets
+// in the spoken line become look-alikes and are still read.
+const defang = (s) => String(s).replace(/\[/g, '(').replace(/]/g, ')').replace(/</g, '‹').replace(/>/g, '›');
+function fishText({ text, direction }) {
+  const cues = cueTags(direction);
   const line = defang(text);
-  return d ? `[${d}] ${line}` : line;
+  return cues.length ? `${cues.map((c) => `[${c}]`).join(' ')} ${line}` : line;
 }
 
 // Fish voice IDs look like 32 hex chars; checked loosely so a pasted URL or typo fails with a clear message.
@@ -222,7 +292,7 @@ function mergeProfile(old = {}, { gender, age, ageApprox }) {
 
 // Status pill text: 'loading' = audio for the next line is being fetched/decoded, 'speaking' = it is playing.
 const statusLabel = (state, item) =>
-  state === 'loading' ? '음성 준비 중…' : `${item?.role === 'narrator' ? '내레이션' : item?.name || ''} 읽는 중`.trim();
+  state === 'loading' ? '음성 준비 중…' : `${item?.name || ''} 읽는 중`.trim();
 
 // Card mode. n = cards available so far, shown = cards revealed, finished = reply done.
 // advance=false is a sync pass (reveal the first card automatically); advance=true is a user click/Space.
@@ -236,4 +306,4 @@ function cardStep(n, shown, finished, advance) {
 // What to show below the cards: '▼' = click to continue, '…' = next card not written yet.
 const cardIndicator = (n, shown, finished) => (shown < n || finished ? '▼' : '…');
 
-if (typeof module !== 'undefined') module.exports = { htmlToRaw, parseSegments, takeNew, groupItems, cardStep, cardIndicator, fishText, isVoiceId, CUE_MAX, statusLabel, speakable, pickVoice, nextVoice, genderWord, profileInfo, mergeProfile };
+if (typeof module !== 'undefined') module.exports = { htmlToRaw, parseSegments, takeNew, groupSegments, groupItems, cardStep, cardIndicator, fishText, cueTags, isVoiceId, statusLabel, speakable, pickVoice, nextVoice, genderWord, profileInfo, mergeProfile };
