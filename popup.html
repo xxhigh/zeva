@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #111113; --card: #18181b; --inset: #1e1e22; --hover: #26262b;
+      --line: rgba(255, 255, 255, .08); --line-hover: rgba(255, 255, 255, .14);
+      --text: #ededef; --text-2: #a0a0a8; --text-3: #8a8a92;
+      --control-line: #6a6a73; --control-line-hover: #84848d; /* >= 3:1 against card and page */
+      --accent: #8b8bf5; --red: #f87171; --red-bg: rgba(248, 113, 113, .12);
+    }
+    * { box-sizing: border-box; }
+    /* keyboard focus never lands under the sticky header or the status bar (error capped at ~3 lines) */
+    html { scroll-padding-top: 60px; scroll-padding-bottom: 100px; }
+    /* side panel: fluid, resizable width; long unbroken text (IDs, URLs) wraps instead of scrolling sideways */
+    body {
+      min-width: 0; margin: 0; background: var(--page); color: var(--text); overflow-wrap: anywhere; word-break: keep-all; /* Korean wraps at spaces */
+      font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    }
+    [hidden] { display: none !important; }
+    svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    svg.i.fill { fill: currentColor; stroke: none; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    a { display: inline-flex; align-items: center; min-height: 28px; color: var(--text); font-size: 12px; text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 3px; }
+    a:hover, a:focus-visible { text-decoration-color: var(--text); }
+
+    /* header + tabs */
+    .top {
+      position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 16px;
+      background: var(--page); border-bottom: 1px solid var(--line); box-shadow: 0 1px 8px rgba(0, 0, 0, .25);
+    }
+    .brand { margin: 0 auto 0 0; font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+    .brand b { font-weight: 700; color: var(--accent); }
+    [role=tablist] { display: flex; gap: 2px; padding: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+    [role=tab] {
+      display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 8px;
+      background: none; color: var(--text-2); font: inherit; cursor: pointer;
+    }
+    [role=tab]:hover { color: var(--text); }
+    [role=tab][aria-selected=true] { background: var(--inset); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+    main { padding: 16px; display: grid; gap: 24px; }
+    [role=tabpanel] { display: grid; gap: 24px; min-width: 0; }
+
+    /* sections, cards, hints */
+    section { display: grid; gap: 8px; min-width: 0; }
+    .sec-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+    h2 { margin: 0; font-size: 13px; font-weight: 500; color: var(--text); }
+    .sec-toggle { min-height: 28px; margin-left: -4px; padding: 0 6px 0 4px; border: 0; background: none; font-size: 13px; font-weight: 500; }
+    .sec-toggle:hover { background: var(--inset); }
+    .sec-toggle .chev { color: var(--text-2); }
+    .sec-toggle[aria-expanded=false] .chev { transform: rotate(-90deg); }
+    .sec-body { display: grid; gap: 8px; min-width: 0; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+    .hint { margin: 0; color: var(--text-2); font-size: 12px; }
+    .hint:empty { display: none; }
+    ol.hint { padding-left: 30px; }
+    ol.hint li + li { margin-top: 4px; }
+    details.more summary, details.idbox summary { padding: 5px 4px 5px 0; color: var(--text-2); font-size: 12px; cursor: pointer; width: fit-content; border-radius: 4px; }
+    details.more summary:hover { color: var(--text); }
+    details.more p { margin: 6px 0 0; color: var(--text-2); font-size: 12px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0 8px; min-height: 20px; border: 1px solid var(--line);
+      border-radius: 999px; color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .grid { display: grid; gap: 8px; align-items: start; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+    .grid:empty, .chip:empty, .result .meta:empty { display: none; }
+    .row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+    .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+    .meta { color: var(--text-2); font-size: 12px; }
+    .err { color: var(--red); font-size: 12px; margin: 0; }
+
+    /* controls */
+    input[type=password], input[type=text], select {
+      width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--control-line); border-radius: 8px;
+      background: var(--inset); color: var(--text); font: inherit; transition: border-color .15s;
+    }
+    input::placeholder { color: var(--text-3); }
+    input[type=password]:hover, input[type=text]:hover, select:hover { border-color: var(--control-line-hover); }
+    select {
+      appearance: none; padding-right: 28px; cursor: pointer; text-overflow: ellipsis;
+      background: var(--inset) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23a0a0a8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.5 8 10l3.5-3.5'/%3E%3C/svg%3E") no-repeat right 8px center;
+    }
+    option, optgroup { background: var(--inset); color: var(--text); }
+    button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-height: 28px; padding: 0 10px;
+      border: 1px solid var(--line); border-radius: 8px; background: var(--inset); color: var(--text); font: inherit; font-size: 12px;
+      cursor: pointer; transition: border-color .15s, background-color .15s, color .15s;
+    }
+    button:hover { border-color: var(--line-hover); background: var(--hover); }
+    button.icon { width: 28px; padding: 0; border-color: transparent; background: none; color: var(--text-2); }
+    button.icon:hover { color: var(--text); background: var(--inset); border-color: var(--line); }
+
+    /* switch: a real checkbox */
+    input.switch {
+      appearance: none; flex: none; position: relative; width: 34px; height: 20px; margin: 0; border-radius: 999px; cursor: pointer;
+      background: var(--hover); border: 1px solid var(--control-line); transition: background-color .15s, border-color .15s;
+    }
+    input.switch::before {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-2);
+    }
+    input.switch:checked { background: var(--accent); border-color: var(--accent); }
+    input.switch:checked::before { left: 16px; background: #111113; }
+    .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 0; cursor: pointer; }
+    .setting + .setting, .setting + .field, .field + .setting, .field + .field { border-top: 1px solid var(--line); }
+    .setting > span { min-width: 0; }
+    div.setting { cursor: default; }
+    .field { display: grid; gap: 6px; padding: 10px 0; }
+    .field label { color: var(--text-2); font-size: 12px; }
+    .field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card.settings { padding: 4px 12px; }
+
+    /* segmented control: real radios underneath */
+    .seg { display: flex; padding: 2px; gap: 2px; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; flex: none; }
+    .seg label { position: relative; display: flex; align-items: center; min-height: 28px; padding: 0 12px; border-radius: 6px; color: var(--text-2); cursor: pointer; }
+    .seg input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+    .seg label:has(:checked) { background: var(--hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+    .seg label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* cast cards */
+    .cast { display: grid; gap: 8px; }
+    .avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; }
+    .avatar.ph { display: grid; place-items: center; background: var(--inset); border: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
+    .name { font-weight: 500; }
+    details.idbox summary:hover { color: var(--text); }
+    details.idbox input { margin-top: 6px; }
+
+    /* pool */
+    .pool-card { display: grid; gap: 8px; }
+    .seg.full { display: grid; grid-template-columns: 1fr 1fr; }
+    .seg.full label { justify-content: center; }
+    /* the list scrolls inside past ~8 rows; side padding keeps focus rings unclipped */
+    .pool { max-height: 360px; overflow-y: auto; padding: 0 4px; margin: 0 -4px; }
+    .pool .item { min-height: 40px; padding: 6px 0; border-top: 1px solid var(--line); gap: 4px; }
+    .pool .item:first-child { border-top: 0; }
+    .pool .hint { padding: 8px 0; }
+    .sub { margin: 0; font-size: 12px; font-weight: 500; color: var(--text); }
+    button.icon.loading svg { animation: pulse 1.6s ease-in-out infinite; } /* ··· while a Fish preview loads (press = cancel) */
+    @keyframes pulse { 50% { opacity: .35; } }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #111113; }
+    button.primary:hover { background: #a3a3f8; border-color: #a3a3f8; }
+
+    /* search */
+    .search { display: grid; gap: 8px; padding: 8px; }
+    .search input[type=text] { height: 40px; }
+    .search .row { justify-content: space-between; padding-left: 2px; }
+    .result { display: flex; flex-direction: column; gap: 6px; }
+    .result > .row:last-child { margin-top: auto; } /* actions line up across a grid row */
+    .result .meta { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+    /* fish-only placeholder */
+    .empty { display: grid; gap: 10px; justify-items: start; }
+    .empty p { margin: 0; color: var(--text-2); }
+    #fishVoices { display: contents; }
+
+    /* status bar: preview progress and errors, visible on both tabs, hidden when empty */
+    .status { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: flex-start; gap: 4px; padding: 8px 16px 12px; background: var(--page); box-shadow: 0 -1px 8px rgba(0, 0, 0, .25); }
+    /* collapsed, not display:none, while empty: the live region stays in the tree so announcements aren't lost */
+    .status:has(#error:empty) { padding: 0; box-shadow: none; }
+    #error { flex: 1; min-width: 0; max-height: 66px; overflow-y: auto; margin: 0; padding: 6px 12px; /* 3 lines, then scrolls */ border-radius: 8px; background: var(--red-bg); color: var(--red); font-size: 12px; }
+    #error:empty { padding: 0; }
+    #error:empty + #dismiss, #error.busy + #dismiss { display: none; }
+    #error.busy { background: var(--inset); color: var(--text-2); }
+
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <h1 class="brand"><b>Ze</b>ta <b>V</b>oice <b>A</b>ssistant</h1>
+    <div role="tablist" aria-label="화면">
+      <button type="button" role="tab" id="tabDash" aria-controls="viewDash" data-tab="dash" aria-selected="true">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"/></svg>대시보드
+      </button>
+      <button type="button" role="tab" id="tabSettings" aria-controls="viewSettings" data-tab="settings" aria-selected="false" tabindex="-1">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h6M11 4.5h3M2 11.5h2M7 11.5h7"/><circle cx="9.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>설정
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <div role="tabpanel" id="viewDash" aria-labelledby="tabDash" hidden>
+      <section>
+        <div class="sec-head"><h2><button type="button" class="sec-toggle" aria-expanded="true" aria-controls="castBody"><svg class="i chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>캐릭터 목소리</button></h2></div>
+        <div class="sec-body" id="castBody">
+        <p class="hint" id="castHint">제타 채팅을 열면 나온 캐릭터가 여기에 보여요.</p>
+        <div id="cast" class="grid"></div>
+        <details class="more" id="autoHint">
+          <summary>(자동 배정)이란?</summary>
+          <p>(자동 배정)은 다음에 읽을 때 내 목소리 목록에서 다시 정해요. 같은 규칙으로 고르니 대개 전과 같은 목소리가 돼요. 바꾸려면 목록에서 직접 고르세요.</p>
+        </details>
+        </div>
+      </section>
+
+      <div class="card empty" id="fishOnly" hidden>
+        <p>내 목소리 목록과 목소리 찾기는 Fish Audio 엔진에서 쓸 수 있어요.</p>
+        <button type="button" id="toSettings">설정에서 엔진 바꾸기</button>
+      </div>
+
+      <div id="fishVoices">
+        <section>
+          <div class="sec-head"><h2><button type="button" class="sec-toggle" aria-expanded="true" aria-controls="poolBody"><svg class="i chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>내 목소리 목록</button></h2><span class="chip" id="poolCount"></span></div>
+          <div class="sec-body" id="poolBody">
+          <p class="hint">새 캐릭터는 여성·남성 목록에서 목소리를 자동으로 받아요.</p>
+          <details class="more">
+            <summary>성별은 어떻게 쓰나요?</summary>
+            <p>제타 프로필에서 성별을 알아낸 캐릭터는 같은 성별 목록에서 받아요. 성별을 모르는 캐릭터나, 같은 성별 목록이 비어 있을 때는 모든 목소리(분류가 필요한 목소리 포함)에서 받아요. 자동으로 받은 목소리가 캐릭터와 다른 성별 목록에 있으면(목소리를 다른 목록으로 옮긴 경우도) 그 캐릭터의 다음 대사부터 같은 성별 목소리로 바꿔 주고, 직접 고른 목소리는 바꾸지 않아요.</p>
+          </details>
+          <div id="unsorted" class="card pool-card" hidden>
+            <h3 class="sub">분류가 필요해요</h3>
+            <p class="hint">예전에 넣은 목소리예요. 여성·남성 중 넣을 목록을 골라 주세요. 그전까지는 성별을 모르는 캐릭터에게만 쓰여요(같은 성별 목록이 비어 있을 때 빼고).</p>
+            <div id="unsortedList" class="pool"></div>
+          </div>
+          <div id="poolCard" class="card pool-card">
+            <div class="seg full" role="radiogroup" aria-label="목소리 목록">
+              <label><input type="radio" name="poolTab" value="f"><span id="poolTab-f">여성</span></label>
+              <label><input type="radio" name="poolTab" value="m"><span id="poolTab-m">남성</span></label>
+            </div>
+            <div id="pool" class="pool"></div>
+          </div>
+          <p class="hint" id="poolHint"></p>
+          </div>
+        </section>
+
+        <section>
+          <div class="sec-head"><h2><button type="button" class="sec-toggle" aria-expanded="true" aria-controls="searchBody"><svg class="i chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>목소리 찾기</button></h2></div>
+          <div class="sec-body" id="searchBody">
+          <div class="card search">
+            <input type="text" id="query" placeholder="검색어 (Fish Audio로 보내요)" autocomplete="off" aria-label="목소리 검색어">
+            <div class="row">
+              <a href="https://fish.audio/voice-library/" target="_blank">Fish Audio 목소리 라이브러리 ↗</a>
+              <button type="button" id="search">
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>찾기
+              </button>
+            </div>
+          </div>
+          <p class="hint" id="searchState"></p>
+          <div id="results" class="grid"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div role="tabpanel" id="viewSettings" aria-labelledby="tabSettings" hidden>
+      <section>
+        <div class="sec-head"><h2>읽기</h2></div>
+        <div class="card settings">
+          <label class="setting"><span>새 답변 자동으로 읽기</span><input type="checkbox" class="switch" id="autoRead"></label>
+          <div class="setting">
+            <span id="engineLabel">음성 엔진</span>
+            <div class="seg" role="radiogroup" aria-labelledby="engineLabel">
+              <label><input type="radio" name="engine" value="builtin">내장</label>
+              <label><input type="radio" name="engine" value="fish">Fish Audio</label>
+            </div>
+          </div>
+          <label class="setting"><span>카드 모드 (눌러서 넘기기)</span><input type="checkbox" class="switch" id="cardMode"></label>
+        </div>
+      </section>
+
+      <section id="fishSettings">
+        <div class="sec-head"><h2>Fish Audio</h2></div>
+        <div class="card settings">
+          <div class="field">
+            <div class="field-head">
+              <label for="fishKey">Fish Audio API 키</label>
+              <a href="https://fish.audio/app/developers/get-started/" target="_blank">API 키 발급받기 ↗</a>
+            </div>
+            <div class="row">
+              <input type="password" id="fishKey" class="grow" autocomplete="off">
+              <button type="button" id="showKey" aria-pressed="false" aria-label="API 키 보기">보기</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="fishModel">모델</label>
+            <select id="fishModel">
+              <option value="s3-pro-free">s3-pro-free (무료)</option>
+              <option value="s3-pro">s3-pro (유료)</option>
+              <option value="drama-3">drama-3 (유료)</option>
+            </select>
+          </div>
+          <label class="setting"><span>설명문에서 말투를 읽어 연기 지시로 보내기 (실험)</span><input type="checkbox" class="switch" id="sendCue"></label>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head"><h2>보내는 내용과 약관</h2></div>
+        <ol class="hint card">
+          <li>Fish Audio 모드에서는 대사만 Fish Audio로 전송돼요(연기 지시를 켜면 [whispering] 같은 짧은 영어 지시가 붙어요).</li>
+          <li>설명문은 읽지도 보내지도 않아요.</li>
+          <li>Fish Audio 약관상 보낸 내용은 모델 개선에 쓰일 수 있고, 성적으로 노골적인 내용은 금지돼 있어요.</li>
+          <li>API 키는 이 브라우저에만 저장돼요.</li>
+          <li>Fish Audio 음성은 AI가 생성한 목소리예요.</li>
+          <li>내장 음성 중 일부(예: "Google 한국의")는 텍스트를 Google 서버로 보내 읽어요.</li>
+        </ol>
+      </section>
+    </div>
+  </main>
+
+  <div class="status">
+    <p id="error" role="status" aria-live="polite"></p>
+    <button type="button" class="icon" id="dismiss" aria-label="알림 닫기" title="알림 닫기">
+      <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+    </button>
+  </div>
+
+  <script src="parse.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
